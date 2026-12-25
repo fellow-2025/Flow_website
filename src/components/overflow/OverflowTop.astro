@@ -1,0 +1,139 @@
+---
+import { getDay, getMonth, getDate } from "date-fns";
+import { google, type CalendarEvent } from "calendar-link";
+import { Icon } from "astro-icon/components";
+import { type simplePalette, defaultPalette } from "../../types";
+
+interface Props {
+    date: Date;
+    timeFrom: { hr: number; mn: number };
+    place0: string;
+    place1: string;
+    hashtag: string;
+    heldBy: string;
+    colors?: simplePalette;
+}
+
+const { date, timeFrom, place0, place1, hashtag, heldBy, colors } = Astro.props;
+
+const dayOfWeek = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const day = dayOfWeek[getDay(date)];
+
+const startTime = structuredClone(date).setHours(timeFrom.hr, timeFrom.mn);
+const endTime = startTime + 5 * 60 * 60 * 1000;
+const calendarEvent: CalendarEvent = {
+    title: "OVER!FLOW",
+    description:
+        "オーディオビジュアルイベント『OVER!FLOW』\nhttps://flow-fellow.net/events/overflow/",
+    start: startTime,
+    end: endTime,
+    location: `${place0}, ${place1}`,
+};
+
+const gCalendarLink = google(calendarEvent);
+---
+
+<div class="wrapper w-full h-full min-h-screen text-color flex justify-between items-center flex-col">
+    <p class="font-nijimi py-3">オーディオビジュアルイベント / OVER!FLOW</p>
+
+    <div class="info font-shan w-4/5 md:w-1/2 lg:w-2/5 pt-16">
+        <h1 class="overflow-title font-shan mb-10 text-center md:text-right">
+            OVER!FLOW
+        </h1>
+
+        <ul>
+            <li>{getMonth(date) + 1}/{getDate(date)}. {day}</li>
+            <li>
+                {timeFrom.hr}:{String(timeFrom.mn).padStart(2, "0")}~
+            </li>
+        </ul>
+        <ul>
+            <li><small>at</small> {place0}</li>
+            <li>
+                {place1}<br />
+                {hashtag}
+            </li>
+        </ul>
+        <ul class="fee-list font-nijimi">
+            <li>Flowステッカー提示 : 2100yen / 一般 : 2600yen (inc 1drink)</li>
+        </ul>
+        <div class="calendar">
+            <a
+                href={gCalendarLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-block mt-4 p-2 px-3 rounded-md transition-all calendar-button-color hover:bg-white/15"
+            >
+                <Icon class="inline-block w-6 h-auto" name="material-symbols-light:calendar-add-on-outline" />
+                Add to Google Calendar
+            </a>
+        </div>
+    </div>
+
+    <div class="w-full flex flex-col sm:flex-row justify-around items-center gap-4 px-5 font-nijimi pb-4">
+        <p>大阪・堺筋本町 Bar Fader</p>
+
+        <div class="flex gap-3 items-center">
+            <p class="font-nijimi">Produced by</p>
+            <div class="variable-color-fellow-logo" aria-label={heldBy}></div>
+        </div>
+    </div>
+</div>
+
+<style define:vars={colors ? colors : defaultPalette}>
+    .overflow-title {
+        font-size: clamp(3rem, 9vw, 6.2rem);
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        line-height: 1.05;
+        color: var(--txt);
+        text-shadow: 0 4px 24px rgba(15, 40, 30, 0.35);
+    }
+
+    .variable-color-fellow-logo {
+        height: 30px;
+        aspect-ratio: 591 / 240;
+        mask: url("/images/fellow_invert.webp") center no-repeat;
+        mask-size: contain;
+        background-color: var(--accent);
+    }
+
+    .text-color {
+        color: var(--txt);
+        text-shadow: 0 2px 12px rgba(14, 34, 26, 0.35);
+    }
+
+    .calendar-button-color {
+        color: var(--txt);
+        border: 1px dashed var(--txt);
+    }
+
+    .info ul {
+        text-align: end;
+        margin-top: 0.75rem;
+    }
+
+    .info ul li {
+        font-size: 1.875rem;
+        line-height: 2.25rem;
+    }
+
+    .info ul li:first-child {
+        font-weight: bold;
+    }
+
+    .info ul li:last-child {
+        font-size: 1.125rem;
+        line-height: 1.75rem;
+    }
+
+    .info ul.fee-list li {
+        font-size: 0.95rem;
+        font-weight: normal;
+        opacity: 0.92;
+    }
+
+    div.calendar {
+        text-align: end;
+    }
+</style>

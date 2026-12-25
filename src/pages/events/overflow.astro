@@ -1,0 +1,131 @@
+---
+import LayoutWithScrollBar from "../../layouts/LayoutWithScrollBar.astro";
+import Container from "../../layouts/Container.astro";
+import Footer from "../../layouts/Footer.astro";
+
+import OverflowTop from "../../components/overflow/OverflowTop.astro";
+import OverflowPerformers from "../../components/overflow/OverflowPerformers.astro";
+import OverflowBg from "../../components/overflow/OverflowBg.astro";
+
+import ExternalLinks from "../../components/ExternalLinks.astro";
+import AboutFellow from "../../components/AboutFellow.astro";
+
+import { parse as dfParse, format as dfFormat } from "date-fns";
+import type { simplePalette } from "../../types";
+
+const dateTime = dfParse("2025/11/29", "yyyy/M/dd", new Date());
+
+const colors: simplePalette = {
+    bg: "#2B5A45",
+    txt: "#FFFFFF",
+    accent: "#FFFFFF",
+    scrollTrack: "#24432B",
+    scrollThumb: "#7FD1B9",
+};
+---
+
+<LayoutWithScrollBar
+    title="OVER!FLOW"
+    desc={`オーディオビジュアルイベントOVER!FLOW。${dfFormat(dateTime, "yyyy年M月dd日")}にBar Faderで開催。`}
+    favicon="/favicon.ico"
+    colors={colors}
+>
+    <OverflowBg />
+
+    <main id="overflow-main">
+        <section id="top" class="overflow-hidden">
+            <OverflowTop
+                date={dateTime}
+                timeFrom={{ hr: 23, mn: 0 }}
+                place0="Bar Fader"
+                place1="大阪・堺筋本町"
+                hashtag="#flow_fellow"
+                heldBy="Fellow"
+                colors={colors}
+            />
+        </section>
+
+        <div id="content" class="mt-36">
+            <section id="performers" class="font-nijimi">
+                <Container>
+                    <h2>OVER!FLOW 出演者</h2>
+                    <div class="mx-5">
+                        <OverflowPerformers />
+                    </div>
+                </Container>
+            </section>
+
+            <section id="flyer" class="font-nijimi mt-12">
+                <Container>
+                    <h2>Flyer</h2>
+                    <div class="mx-5 flex flex-col items-center gap-3">
+                        <img
+                            src="/images/overflow/flyer.jpg"
+                            alt="OVER!FLOW フライヤー"
+                            class="w-full max-w-lg rounded shadow-lg"
+                            loading="lazy"
+                        />
+                    </div>
+                </Container>
+            </section>
+
+            <section id="report" class="font-nijimi mt-12">
+                <Container>
+                    <h2>終了報告</h2>
+                    <div class="mx-5 flex justify-center">
+                        <blockquote class="twitter-tweet" data-theme="dark">
+                            <a href="https://twitter.com/flow_fellow/status/1995075193325457781">
+                                https://x.com/flow_fellow/status/1995075193325457781
+                            </a>
+                        </blockquote>
+                        <script is:inline async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>
+                    </div>
+                </Container>
+            </section>
+
+            <section id="externalLinks" class="font-nijimi mt-12">
+                <Container>
+                    <div class="mx-5">
+                        <ExternalLinks />
+                    </div>
+                </Container>
+            </section>
+
+            <section id="about" class="font-nijimi mt-12">
+                <Container>
+                    <h2>Fellowとは</h2>
+                    <div class="mx-5">
+                        <AboutFellow />
+                    </div>
+                </Container>
+            </section>
+
+            <Footer year={2025} presentedBy="Fellow" />
+        </div>
+    </main>
+</LayoutWithScrollBar>
+
+<style define:vars={colors}>
+    :global(body) {
+        position: relative;
+        background-color: var(--bg);
+    }
+
+    #overflow-main {
+        position: relative;
+        z-index: 1;
+        background-color: transparent;
+    }
+
+    main {
+        color: var(--txt);
+        text-shadow: 0 2px 10px rgba(14, 34, 26, 0.45);
+    }
+
+    h2 {
+        font-size: 1.8rem;
+        margin: 15px 0;
+        border-bottom: 1px dashed rgba(255, 255, 255, 0.45);
+        padding-bottom: 10px;
+    }
+</style>
