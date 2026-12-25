@@ -5,7 +5,7 @@ import Footer from "../../layouts/Footer.astro";
 
 import NeoTop from "../../components/NeoTop.astro";
 
-import V7Performers from '../../components/v7/V7Performers.astro'
+import V8Performers from '../../components/v8/V8Performers.astro'
 
 import ExternalLinks from "../../components/ExternalLinks.astro";
 import AboutFellow from "../../components/AboutFellow.astro";
@@ -65,14 +65,9 @@ const colors: simplePalette = {
             <section id="performers" class="font-nijimi">
                 <Container>
                     <h2>Flow vol.{vol} 出演者</h2>
-                    <p>
-                        近日公開。乞うご期待。
-                    </p>
-
-                    <Fragment set:html={comment}>
-
-                    <!-- <div class="mx-5">
-                    </div> -->
+                    <div class="mx-5">
+                        <V8Performers />
+                    </div>
                 </Container>
             </section>
 
