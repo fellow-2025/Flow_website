@@ -210,23 +210,23 @@
                     return vec4(baseH + microH * detailFade, c1.x, crustMask, crack * detailFade);
                 }
 
-                // Deep nocturnal forest night sky with a narrow, moody teal light column (flyer tone)
-                vec3 sampleSky(vec3 rd, vec3 lightDir, float t) {
+                // Deep nocturnal forest night sky with an abstract, granular, dark-luminous star
+                vec3 sampleSky(vec3 rd, vec3 starDir, float t) {
                     vec3 pitchBlack = vec3(0.002, 0.007, 0.009);
                     vec3 deepForest = vec3(0.007, 0.036, 0.042);
-                    vec3 tealShaft  = vec3(0.030, 0.145, 0.155);
+                    vec3 tealShaft  = vec3(0.028, 0.135, 0.146);
                     vec3 paleMist   = vec3(0.180, 0.460, 0.450);
-                    vec3 pureLight  = vec3(0.920, 0.995, 0.985);
+                    vec3 pureLight  = vec3(0.940, 1.000, 0.992);
 
                     float y = clamp(rd.y, 0.0, 1.0);
                     vec3 col = mix(deepForest, pitchBlack, smoothstep(0.0, 0.48, y));
 
                     // Narrow atmospheric teal mist column descending through the dark forest opening
-                    float beamOffset = rd.x - lightDir.x + rd.y * 0.06;
+                    float beamOffset = rd.x - starDir.x + rd.y * 0.05;
                     float beam = exp(-beamOffset * beamOffset * 13.5);
                     float mistTex = fbm3(vec2(rd.x * 3.8 + t * 0.018, rd.y * 3.2 - t * 0.022));
-                    col += tealShaft * beam * (0.45 + 0.55 * mistTex);
-                    col += paleMist * beam * smoothstep(0.45, 0.85, mistTex) * 0.14 * exp(-y * 2.5);
+                    col += tealShaft * beam * (0.42 + 0.55 * mistTex);
+                    col += paleMist * beam * smoothstep(0.45, 0.85, mistTex) * 0.12 * exp(-y * 2.5);
 
                     // Distant brooding tree-line wall closing in from both left and right
                     float sideWall = smoothstep(0.14, 0.52, abs(rd.x + 0.03));
@@ -234,20 +234,122 @@
                                     + fbm3(vec2(rd.x * 11.0, 2.3)) * (0.08 + sideWall * 0.16)
                                     + noise(vec2(rd.x * 28.0, 6.1)) * 0.035;
                     float inTrees = 1.0 - smoothstep(treelineH - 0.018, treelineH + 0.018, rd.y);
-                    col = mix(col, pitchBlack * 0.7, inTrees * 0.92);
 
                     // Subtle low-lying nocturnal mist right above the black water
                     float lowMist = exp(-abs(rd.y) * 16.0) * (1.0 - sideWall * 0.75);
-                    col += tealShaft * lowMist * 0.42;
+                    col += tealShaft * lowMist * 0.38;
 
-                    // Focused white core glow near the center waterline (echoing the flyer's glowing FLOW)
-                    float lightDot = max(dot(rd, lightDir), 0.0001);
-                    float heroPower = 1.0 - smoothstep(0.06, 0.55, u_scroll) * 0.45;
-                    float narrowGlow = pow(lightDot, 22.0);
-                    float coreGlow   = pow(lightDot, 110.0);
+                    // --- Abstract, Amorphous, Darker, Fine-Particulate Star with Dense Returning Geometric Flares ---
+                    float starFacing = dot(rd, starDir);
+                    if (starFacing > 0.0) {
+                        vec3 sRight = normalize(cross(vec3(0.0, 1.0, 0.0), starDir));
+                        vec3 sUp = cross(starDir, sRight);
+                        vec2 sp = vec2(dot(rd, sRight), dot(rd, sUp));
 
-                    col += paleMist * narrowGlow * 0.30 * heroPower * (1.0 - inTrees * 0.65);
-                    col += pureLight * coreGlow * 0.55 * heroPower * (1.0 - inTrees * 0.75);
+                        float r = length(sp);
+                        float ang = atan(sp.y, sp.x);
+                        float heroPower = 1.0 - smoothstep(0.08, 0.60, u_scroll) * 0.45;
+
+                        // Amorphous, organically shifting star silhouette (like the first version, without blocky jitter)
+                        vec2 angDir = vec2(cos(ang), sin(ang));
+                        float organicWarp = (fbm3(angDir * 2.3 + vec2(t * 0.11, -t * 0.09)) - 0.5) * 0.028
+                                          + sin(ang * 3.0 + t * 0.22) * 0.0065
+                                          + cos(ang * 5.0 - t * 0.18) * 0.0040;
+                        float starRad = 0.070;
+                        float dr = r + organicWarp;
+                        float outerDist = max(0.0, dr - starRad);
+
+                        // Pixel-crisp fine particulate grain (stippled cosmic dust)
+                        float pGrain1 = hash21(gl_FragCoord.xy + fract(t * 2.7) * 41.0);
+                        float pGrain2 = hash21(gl_FragCoord.xy * 0.5 + vec2(19.7, 53.1));
+                        float geoSubtleWarp = (fbm3(sp * 9.5 + vec2(t * 0.07, -t * 0.06)) - 0.5) * 0.0055;
+
+                        // Combine all 18 closed geometric returning flares as pure dark, non-emissive particulate loops
+                        float darkLoops = 0.0;
+
+                        // Axis 1: Primary magnetic axis (8 loops)
+                        float tilt1 = 0.34 + sin(t * 0.07) * 0.04;
+                        float c1 = cos(tilt1), s1 = sin(tilt1);
+                        vec2 mp1 = vec2(sp.x * c1 - sp.y * s1, sp.x * s1 + sp.y * c1);
+                        float mr1 = length(mp1);
+                        float sin2_1 = (mp1.x * mp1.x) / max(mr1 * mr1, 0.0001);
+                        float pole1 = mp1.y / max(mr1, 0.0001);
+
+                        float fineDust = smoothstep(0.24, 0.95, pGrain1 * 0.72 + pGrain2 * 0.22 + (sin(pole1 * 14.0 - t * 1.1) * 0.5 + 0.5) * 0.22);
+
+                        for (int k = 0; k < 8; k++) {
+                            float fk = float(k);
+                            float shellL = 0.098 + fk * 0.032 + sin(t * 0.17 + fk * 1.2) * 0.005;
+                            float loopR = shellL * sin2_1 + organicWarp * 0.45 + geoSubtleWarp;
+                            float dLoop = abs(mr1 - loopR);
+
+                            float line = exp(-dLoop * (420.0 + fk * 46.0));
+                            float sheath = exp(-dLoop * (115.0 + fk * 14.0)) * fineDust;
+                            float pulseDir = mod(fk, 2.0) < 0.5 ? 1.0 : -1.0;
+                            float pulse = 0.48 + 0.52 * pow(max(0.0001, 0.5 + 0.5 * sin(pole1 * (6.0 + fk * 1.8) - t * 0.85 * pulseDir + fk * 1.5)), 1.5);
+                            float fade = exp(-fk * 0.17) * smoothstep(starRad * 0.72, starRad * 1.04, dr);
+
+                            darkLoops += (line * 0.78 + sheath * 0.52) * pulse * fade;
+                        }
+
+                        // Axis 2: Secondary intersecting axis (6 loops)
+                        float tilt2 = tilt1 + 1.08 + cos(t * 0.05) * 0.03;
+                        float c2 = cos(tilt2), s2 = sin(tilt2);
+                        vec2 mp2 = vec2(sp.x * c2 - sp.y * s2, sp.x * s2 + sp.y * c2);
+                        float mr2 = length(mp2);
+                        float sin2_2 = (mp2.x * mp2.x) / max(mr2 * mr2, 0.0001);
+                        float pole2 = mp2.y / max(mr2, 0.0001);
+
+                        for (int k = 0; k < 6; k++) {
+                            float fk = float(k);
+                            float shellL = 0.105 + fk * 0.038 + cos(t * 0.15 + fk * 1.6) * 0.005;
+                            float loopR = shellL * sin2_2 + organicWarp * 0.40 - geoSubtleWarp;
+                            float dLoop = abs(mr2 - loopR);
+
+                            float line = exp(-dLoop * (450.0 + fk * 50.0));
+                            float sheath = exp(-dLoop * (125.0 + fk * 15.0)) * fineDust;
+                            float pulseDir = mod(fk, 2.0) < 0.5 ? -1.0 : 1.0;
+                            float pulse = 0.45 + 0.55 * pow(max(0.0001, 0.5 + 0.5 * sin(pole2 * (7.0 + fk * 1.6) - t * 0.78 * pulseDir + fk * 2.1)), 1.5);
+                            float fade = exp(-fk * 0.20) * smoothstep(starRad * 0.72, starRad * 1.04, dr);
+
+                            darkLoops += (line * 0.70 + sheath * 0.46) * pulse * fade;
+                        }
+
+                        // Axis 3: Tight inner-rim prominence arches returning immediately into the amorphous body (4 loops)
+                        float tilt3 = tilt1 - 0.94 + sin(t * 0.06) * 0.04;
+                        float c3 = cos(tilt3), s3 = sin(tilt3);
+                        vec2 mp3 = vec2(sp.x * c3 - sp.y * s3, sp.x * s3 + sp.y * c3);
+                        float mr3 = length(mp3);
+                        float sin2_3 = (mp3.x * mp3.x) / max(mr3 * mr3, 0.0001);
+                        float pole3 = mp3.y / max(mr3, 0.0001);
+
+                        for (int k = 0; k < 4; k++) {
+                            float fk = float(k);
+                            float shellL = 0.092 + fk * 0.028 + sin(t * 0.21 + fk * 2.0) * 0.004;
+                            float loopR = shellL * sin2_3 + organicWarp * 0.55;
+                            float dLoop = abs(mr3 - loopR);
+
+                            float line = exp(-dLoop * (470.0 + fk * 44.0));
+                            float sheath = exp(-dLoop * (135.0 + fk * 15.0)) * fineDust;
+                            float pulse = 0.48 + 0.52 * pow(max(0.0001, 0.5 + 0.5 * sin(pole3 * (8.0 + fk * 2.0) + t * 0.92 + fk)), 1.5);
+                            float fade = exp(-fk * 0.22) * smoothstep(starRad * 0.72, starRad * 1.04, dr);
+
+                            darkLoops += (line * 0.66 + sheath * 0.44) * pulse * fade;
+                        }
+
+                        // Pure dark absorption: the amorphous star & all 18 returning flares cast darkness without emitting light
+                        float darkHalo = exp(-outerDist * 14.0) * (0.35 + 0.55 * fineDust);
+                        float darkSilhouette = clamp((darkLoops * 0.92 + darkHalo * 0.65) * heroPower, 0.0, 0.96);
+                        col = mix(col, vec3(0.0002, 0.0006, 0.0009), darkSilhouette * (1.0 - inTrees * 0.85));
+
+                        // Non-emissive pitch-black amorphous core with subtle dark particulate texture
+                        float coreMask = 1.0 - smoothstep(starRad - 0.0030, starRad + 0.0026, dr);
+                        vec3 blackCore = vec3(0.0001, 0.0003, 0.0005) * (0.6 + 0.4 * pGrain1);
+                        col = mix(col, blackCore, coreMask * (1.0 - inTrees * 0.90));
+                    }
+
+                    // Distant dark forest silhouette framing the sky
+                    col = mix(col, pitchBlack * 0.7, inTrees * 0.92);
 
                     return col;
                 }
@@ -291,10 +393,12 @@
                     float fov = 1.32;
                     vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
 
-                    // Light source centered slightly left like the flyer's glowing FLOW above the water
-                    vec3 lightDir = normalize(vec3(-0.03 + sin(t * 0.07) * 0.04, 0.09 - u_scroll * 0.02, 1.0));
+                    // Abstract dark star positioned in the forest opening above the dark sea
+                    vec3 starDir = normalize(vec3(-0.02 + sin(t * 0.05) * 0.03, 0.20 - u_scroll * 0.03, 1.0));
+                    // Lower grazing light vector so the star's corona casts a sharp reflection path across the waves
+                    vec3 lightDir = normalize(vec3(starDir.x, max(0.085, starDir.y * 0.52), starDir.z));
 
-                    vec3 col = sampleSky(rd, lightDir, t);
+                    vec3 col = sampleSky(rd, starDir, t);
 
                     float maxDist = 70.0;
                     float rayT = 0.35;
@@ -348,7 +452,7 @@
 
                         vec3 R = reflect(rd, N);
                         R.y = max(R.y, 0.005);
-                        vec3 envRefl = sampleSky(R, lightDir, t);
+                        vec3 envRefl = sampleSky(R, starDir, t);
 
                         // Near-pitch-black obsidian/tar ocean body
                         float heightNorm = clamp((pos.y + 1.65) / 3.0, 0.0, 1.0);
@@ -381,7 +485,7 @@
 
                         // Dark nocturnal teal mist fog
                         float fogFactor = 1.0 - exp(-rayT * rayT * 0.00068);
-                        vec3 fogCol = sampleSky(normalize(vec3(rd.x, max(rd.y, 0.01), rd.z)), lightDir, t);
+                        vec3 fogCol = sampleSky(normalize(vec3(rd.x, max(rd.y, 0.01), rd.z)), starDir, t);
                         col = mix(seaCol, fogCol, clamp(fogFactor, 0.0, 0.97));
                     }
 
@@ -447,7 +551,7 @@
 
                         const resizeGL = () => {
                             const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-                            const scale = window.innerWidth < 768 ? dpr * 0.58 : dpr * 0.68;
+                            const scale = window.innerWidth < 768 ? dpr * 0.65 : dpr * 0.78;
                             const w = Math.max(1, Math.floor(window.innerWidth * scale));
                             const h = Math.max(1, Math.floor(window.innerHeight * scale));
                             glCanvas.width = w;
