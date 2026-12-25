@@ -1,0 +1,358 @@
+<canvas id="v10-liquid-bg" aria-hidden="true"></canvas>
+<canvas id="v10-float-bg" aria-hidden="true"></canvas>
+
+<style>
+    #v10-liquid-bg,
+    #v10-float-bg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        z-index: 0;
+        pointer-events: none;
+    }
+
+    #v10-liquid-bg {
+        background: radial-gradient(circle at 82% 16%, #59b6ea 0%, rgba(89, 182, 234, 0) 48%),
+            radial-gradient(circle at 18% 24%, #f4a8cf 0%, rgba(244, 168, 207, 0) 56%),
+            linear-gradient(155deg, #f7d6e8 0%, #fbf3f9 52%, #e8e9fb 100%);
+    }
+</style>
+
+<script>
+    // Layer 1: WebGL Iridescent Liquid-Chrome Shader (flyer-inspired pastel pink, sky blue & rainbow refraction)
+    const glCanvas = document.getElementById("v10-liquid-bg") as HTMLCanvasElement | null;
+    const floatCanvas = document.getElementById("v10-float-bg") as HTMLCanvasElement | null;
+
+    const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+    let scrollRatio = 0;
+    let smoothScroll = 0;
+
+    const onPointerMove = (e: PointerEvent) => {
+        pointer.tx = e.clientX / Math.max(window.innerWidth, 1);
+        pointer.ty = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
+    };
+
+    const onScroll = () => {
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        scrollRatio = window.scrollY / maxScroll;
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    let glAnimId = 0;
+    if (glCanvas) {
+        const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" });
+        if (gl) {
+            const vsSource = `
+                attribute vec2 a_pos;
+                void main() {
+                    gl_Position = vec4(a_pos, 0.0, 1.0);
+                }
+            `;
+
+            const fsSource = `
+                precision mediump float;
+                uniform vec2 u_res;
+                uniform float u_time;
+                uniform vec2 u_mouse;
+                uniform float u_scroll;
+
+                float hash(vec2 p) {
+                    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                }
+
+                float noise(vec2 p) {
+                    vec2 i = floor(p);
+                    vec2 f = fract(p);
+                    vec2 u = f * f * (3.0 - 2.0 * f);
+                    return mix(
+                        mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+                        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+                        u.y
+                    );
+                }
+
+                float fbm(vec2 p) {
+                    float v = 0.0;
+                    float a = 0.5;
+                    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+                    for (int i = 0; i < 4; i++) {
+                        v += a * noise(p);
+                        p = rot * p * 2.02 + vec2(1.7, 9.2);
+                        a *= 0.5;
+                    }
+                    return v;
+                }
+
+                // Soft iridescent palette inspired by the FLOW vol.10 flyer
+                vec3 iridescence(float t) {
+                    vec3 a = vec3(0.92, 0.86, 0.93);
+                    vec3 b = vec3(0.24, 0.22, 0.24);
+                    vec3 c = vec3(1.0, 1.0, 1.0);
+                    vec3 d = vec3(0.08, 0.34, 0.62);
+                    return a + b * cos(6.28318 * (c * t + d));
+                }
+
+                void main() {
+                    vec2 uv = gl_FragCoord.xy / u_res.xy;
+                    float aspect = u_res.x / max(u_res.y, 1.0);
+                    vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+
+                    float t = u_time * 0.14;
+                    vec2 mOff = (u_mouse - 0.5) * 0.22;
+
+                    // Domain warping for liquid-chrome ripples
+                    vec2 q = vec2(
+                        fbm(p * 1.9 + vec2(t * 0.7, -t * 0.4) + mOff),
+                        fbm(p * 1.9 + vec2(-t * 0.5, t * 0.6) + vec2(5.2, 1.3))
+                    );
+
+                    vec2 r = vec2(
+                        fbm(p * 2.4 + 2.1 * q + vec2(1.7, 9.2) + vec2(0.0, u_scroll * 0.65) + t * 0.35),
+                        fbm(p * 2.4 + 2.1 * q + vec2(8.3, 2.8) - t * 0.28)
+                    );
+
+                    float f = fbm(p * 2.1 + 1.85 * r);
+
+                    // Base sky-blue (top-right) & pastel-pink (left/center) & lavender-white (bottom-right)
+                    vec3 pastelPink = vec3(0.965, 0.725, 0.855);
+                    vec3 milkyWhite = vec3(0.988, 0.955, 0.985);
+                    vec3 skyBlue    = vec3(0.245, 0.645, 0.885);
+                    vec3 warmGold   = vec3(0.985, 0.835, 0.385);
+                    vec3 mintGlow   = vec3(0.675, 0.925, 0.835);
+
+                    float skyMask = smoothstep(0.18, 0.92, uv.x * 0.62 + uv.y * 0.58 + (r.x - 0.5) * 0.36);
+                    float bottomWhiteMask = smoothstep(0.05, 0.75, (1.0 - uv.y) * 0.7 + uv.x * 0.35);
+
+                    vec3 baseCol = mix(pastelPink, skyBlue, skyMask * 0.78);
+                    baseCol = mix(baseCol, milkyWhite, bottomWhiteMask * 0.68);
+
+                    // Liquid chrome specular & rainbow refraction bands (strongest on left-center like the flyer)
+                    float chromeZone = smoothstep(0.95, 0.12, uv.x * 0.85 + (uv.y - 0.45) * 0.25)
+                                     + smoothstep(0.6, 0.95, uv.y) * 0.35;
+                    chromeZone = clamp(chromeZone, 0.0, 1.0);
+
+                    float ripple = sin(f * 14.0 + r.y * 5.0 - t * 2.2) * 0.5 + 0.5;
+                    float sheen = pow(ripple, 3.0);
+
+                    vec3 irid = iridescence(f * 1.7 + r.x * 0.8 + t * 0.35);
+                    vec3 liquidCol = mix(irid, warmGold, smoothstep(0.62, 0.95, r.x * ripple) * 0.45);
+                    liquidCol = mix(liquidCol, mintGlow, smoothstep(0.65, 0.96, r.y * (1.0 - ripple)) * 0.35);
+
+                    vec3 col = mix(baseCol, liquidCol, chromeZone * 0.52);
+                    col += vec3(1.0, 0.98, 1.0) * sheen * chromeZone * 0.18;
+
+                    // Keep overall lightness airy and legible for deep indigo text
+                    col = mix(col, milkyWhite, 0.22);
+
+                    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+                }
+            `;
+
+            const compile = (type: number, src: string) => {
+                const shader = gl.createShader(type);
+                if (!shader) return null;
+                gl.shaderSource(shader, src);
+                gl.compileShader(shader);
+                if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    gl.deleteShader(shader);
+                    return null;
+                }
+                return shader;
+            };
+
+            const vs = compile(gl.VERTEX_SHADER, vsSource);
+            const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+            if (vs && fs) {
+                const prog = gl.createProgram();
+                if (prog) {
+                    gl.attachShader(prog, vs);
+                    gl.attachShader(prog, fs);
+                    gl.linkProgram(prog);
+                    if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+                        gl.useProgram(prog);
+
+                        const buf = gl.createBuffer();
+                        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                        gl.bufferData(
+                            gl.ARRAY_BUFFER,
+                            new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+                            gl.STATIC_DRAW
+                        );
+
+                        const aPos = gl.getAttribLocation(prog, "a_pos");
+                        gl.enableVertexAttribArray(aPos);
+                        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+                        const uRes = gl.getUniformLocation(prog, "u_res");
+                        const uTime = gl.getUniformLocation(prog, "u_time");
+                        const uMouse = gl.getUniformLocation(prog, "u_mouse");
+                        const uScroll = gl.getUniformLocation(prog, "u_scroll");
+
+                        const resizeGL = () => {
+                            // Render shader at moderate resolution for smooth 60fps
+                            const scale = Math.min(window.devicePixelRatio || 1, 1.25) * 0.65;
+                            const w = Math.max(1, Math.floor(window.innerWidth * scale));
+                            const h = Math.max(1, Math.floor(window.innerHeight * scale));
+                            glCanvas.width = w;
+                            glCanvas.height = h;
+                            gl.viewport(0, 0, w, h);
+                        };
+
+                        resizeGL();
+                        window.addEventListener("resize", resizeGL);
+
+                        const renderGL = (now: number) => {
+                            pointer.x += (pointer.tx - pointer.x) * 0.04;
+                            pointer.y += (pointer.ty - pointer.y) * 0.04;
+                            smoothScroll += (scrollRatio - smoothScroll) * 0.05;
+
+                            gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
+                            gl.uniform1f(uTime, now * 0.001);
+                            gl.uniform2f(uMouse, pointer.x, pointer.y);
+                            gl.uniform1f(uScroll, smoothScroll);
+                            gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+                            glAnimId = requestAnimationFrame(renderGL);
+                        };
+
+                        glAnimId = requestAnimationFrame(renderGL);
+                    }
+                }
+            }
+        }
+    }
+
+    // Layer 2: 2D Canvas Floating 3D-extruded golden/iridescent "F L O W" glyphs & rings echoing the flyer
+    let floatAnimId = 0;
+    if (floatCanvas) {
+        const ctx = floatCanvas.getContext("2d");
+        if (ctx) {
+            let width = 0;
+            let height = 0;
+            let dpr = 1;
+
+            interface FloatingGlyph {
+                char: string;
+                x: number;
+                y: number;
+                vx: number;
+                vy: number;
+                size: number;
+                angle: number;
+                vAngle: number;
+                depth: number;
+                phase: number;
+                extrude: number;
+            }
+
+            const chars = ["F", "L", "O", "W", "O", "F", "L", "W", "10"];
+            let glyphs: FloatingGlyph[] = [];
+
+            const buildGlyphs = () => {
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+                width = window.innerWidth;
+                height = window.innerHeight;
+                floatCanvas.width = Math.floor(width * dpr);
+                floatCanvas.height = Math.floor(height * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                const minDim = Math.min(width, height);
+                const count = width < 640 ? 9 : 14;
+                glyphs = [];
+                for (let i = 0; i < count; i++) {
+                    const depth = 0.45 + (i % 5) * 0.14;
+                    glyphs.push({
+                        char: chars[i % chars.length],
+                        x: ((i * 0.29 + 0.11) % 1.0) * width,
+                        y: ((i * 0.37 + 0.07) % 1.0) * height,
+                        vx: (i % 2 === 0 ? 1 : -1) * (6 + (i % 4) * 3) * depth,
+                        vy: -(5 + (i % 3) * 3.5) * depth,
+                        size: Math.round(minDim * (0.055 + depth * 0.055)),
+                        angle: ((i * 38) % 360) * (Math.PI / 180),
+                        vAngle: (i % 2 === 0 ? 1 : -1) * (0.08 + (i % 3) * 0.04),
+                        depth,
+                        phase: i * 1.15,
+                        extrude: Math.round(6 + depth * 10),
+                    });
+                }
+            };
+
+            buildGlyphs();
+            window.addEventListener("resize", buildGlyphs);
+
+            let lastTime = 0;
+            const renderFloat = (now: number) => {
+                const dt = lastTime ? Math.min(0.05, (now - lastTime) * 0.001) : 0.016;
+                lastTime = now;
+                const t = now * 0.001;
+
+                ctx.clearRect(0, 0, width, height);
+
+                const px = (pointer.x - 0.5) * 36;
+                const py = (0.5 - pointer.y) * 28;
+
+                for (const g of glyphs) {
+                    g.x += g.vx * dt;
+                    g.y += g.vy * dt;
+                    g.angle += g.vAngle * dt;
+
+                    const margin = g.size * 1.6;
+                    if (g.x < -margin) g.x = width + margin;
+                    if (g.x > width + margin) g.x = -margin;
+                    if (g.y < -margin) g.y = height + margin;
+                    if (g.y > height + margin) g.y = -margin;
+
+                    const drawX = g.x + px * g.depth;
+                    const drawY =
+                        g.y +
+                        py * g.depth +
+                        Math.sin(t * 0.8 + g.phase) * 10 * g.depth -
+                        smoothScroll * 120 * g.depth;
+
+                    ctx.save();
+                    ctx.translate(drawX, drawY);
+                    ctx.rotate(g.angle);
+                    ctx.font = `700 ${g.size}px "Helvetica Neue", Arial, sans-serif`;
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+
+                    const baseAlpha = 0.24 + g.depth * 0.18;
+
+                    // Extruded 3D side layers (warm gold -> mint/sky iridescence)
+                    const steps = g.extrude;
+                    for (let s = steps; s >= 1; s--) {
+                        const ratio = s / steps;
+                        const hue = 44 + ratio * 118 + Math.sin(t * 0.6 + g.phase) * 18;
+                        ctx.fillStyle = `hsla(${hue}, 82%, ${66 + (1 - ratio) * 14}%, ${(baseAlpha * 0.38).toFixed(3)})`;
+                        ctx.fillText(g.char, s * 1.15, s * 0.95);
+                    }
+
+                    // Bright front face with soft pearlescent highlight
+                    const faceGrad = ctx.createLinearGradient(-g.size * 0.4, -g.size * 0.4, g.size * 0.4, g.size * 0.4);
+                    faceGrad.addColorStop(0, `rgba(255, 250, 224, ${(baseAlpha + 0.18).toFixed(3)})`);
+                    faceGrad.addColorStop(0.55, `rgba(248, 206, 92, ${(baseAlpha + 0.12).toFixed(3)})`);
+                    faceGrad.addColorStop(1, `rgba(176, 232, 222, ${(baseAlpha + 0.1).toFixed(3)})`);
+                    ctx.fillStyle = faceGrad;
+                    ctx.fillText(g.char, 0, 0);
+
+                    ctx.restore();
+                }
+
+                floatAnimId = requestAnimationFrame(renderFloat);
+            };
+
+            floatAnimId = requestAnimationFrame(renderFloat);
+        }
+    }
+
+    window.addEventListener("beforeunload", () => {
+        cancelAnimationFrame(glAnimId);
+        cancelAnimationFrame(floatAnimId);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("scroll", onScroll);
+    });
+</script>
