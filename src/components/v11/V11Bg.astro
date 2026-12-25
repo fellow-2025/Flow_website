@@ -1,9 +1,9 @@
-<canvas id="v11-water-bg" aria-hidden="true"></canvas>
-<canvas id="v11-flora-bg" aria-hidden="true"></canvas>
+<canvas id="v11-aghdra-bg" aria-hidden="true"></canvas>
+<canvas id="v11-forest-bg" aria-hidden="true"></canvas>
 
 <style>
-    #v11-water-bg,
-    #v11-flora-bg {
+    #v11-aghdra-bg,
+    #v11-forest-bg {
         position: fixed;
         inset: 0;
         width: 100vw;
@@ -12,68 +12,27 @@
         pointer-events: none;
     }
 
-    #v11-water-bg {
-        background: radial-gradient(ellipse at 48% 36%, #134a4d 0%, #072226 42%, #031012 100%);
+    #v11-aghdra-bg {
+        background: radial-gradient(ellipse at 48% 42%, #0a2a2d 0%, #031114 42%, #010607 100%);
     }
 </style>
 
 <script>
-    const glCanvas = document.getElementById("v11-water-bg") as HTMLCanvasElement | null;
-    const floraCanvas = document.getElementById("v11-flora-bg") as HTMLCanvasElement | null;
+    const glCanvas = document.getElementById("v11-aghdra-bg") as HTMLCanvasElement | null;
+    const forestCanvas = document.getElementById("v11-forest-bg") as HTMLCanvasElement | null;
 
     const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
     let scrollRatio = 0;
     let smoothScroll = 0;
-
-    interface Ripple {
-        x: number; // normalized 0..1 (left..right)
-        y: number; // normalized 0..1 (bottom..top, WebGL convention)
-        t: number; // start time in seconds
-        strength: number;
-    }
-
-    const MAX_RIPPLES = 5;
-    const ripples: Ripple[] = Array.from({ length: MAX_RIPPLES }, () => ({
-        x: 0.5,
-        y: 0.25,
-        t: -100,
-        strength: 0,
-    }));
-    let rippleCursor = 0;
-    let lastMoveRippleTime = 0;
-    let startPerfTime = performance.now();
-
-    const getTimeSec = () => (performance.now() - startPerfTime) * 0.001;
-
-    const spawnRipple = (nx: number, nyWebGL: number, strength: number) => {
-        const horizon = Math.min(0.68, 0.47 + smoothScroll * 0.16);
-        if (nyWebGL > horizon + 0.03) return;
-        ripples[rippleCursor] = {
-            x: nx,
-            y: Math.min(nyWebGL, horizon - 0.01),
-            t: getTimeSec(),
-            strength,
-        };
-        rippleCursor = (rippleCursor + 1) % MAX_RIPPLES;
-    };
+    let surgeImpulse = 0;
 
     const onPointerMove = (e: PointerEvent) => {
-        const nx = e.clientX / Math.max(window.innerWidth, 1);
-        const ny = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
-        pointer.tx = nx;
-        pointer.ty = ny;
-
-        const now = getTimeSec();
-        if (now - lastMoveRippleTime > 0.42) {
-            spawnRipple(nx, ny, 0.48);
-            lastMoveRippleTime = now;
-        }
+        pointer.tx = e.clientX / Math.max(window.innerWidth, 1);
+        pointer.ty = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
     };
 
-    const onPointerDown = (e: PointerEvent) => {
-        const nx = e.clientX / Math.max(window.innerWidth, 1);
-        const ny = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
-        spawnRipple(nx, ny, 1.0);
+    const onPointerDown = () => {
+        surgeImpulse = Math.min(1.4, surgeImpulse + 0.65);
     };
 
     const onScroll = () => {
@@ -87,12 +46,19 @@
     onScroll();
 
     // ------------------------------------------------------------
-    // Layer 1: WebGL Nocturnal Forest Mist, Light Shaft & Shimmering Water Reflection
+    // Layer 1: WebGL Darker Flyer-Toned AGHDRA Viscous Obsidian Ocean
     // ------------------------------------------------------------
     let glAnimId = 0;
 
     if (glCanvas) {
-        const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" });
+        const gl = glCanvas.getContext("webgl", {
+            alpha: false,
+            antialias: false,
+            depth: false,
+            stencil: false,
+            powerPreference: "high-performance",
+        });
+
         if (gl) {
             const vsSource = `
                 attribute vec2 a_pos;
@@ -102,15 +68,30 @@
             `;
 
             const fsSource = `
+                #ifdef GL_FRAGMENT_PRECISION_HIGH
+                precision highp float;
+                #else
                 precision mediump float;
+                #endif
+
                 uniform vec2 u_res;
                 uniform float u_time;
                 uniform vec2 u_mouse;
                 uniform float u_scroll;
-                uniform vec4 u_ripples[5];
+                uniform float u_surge;
 
-                float hash(vec2 p) {
-                    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                const mat2 M2 = mat2(0.80, 0.60, -0.60, 0.80);
+
+                float hash21(vec2 p) {
+                    p = fract(p * vec2(123.34, 456.21));
+                    p += dot(p, p + 45.32);
+                    return fract(p.x * p.y);
+                }
+
+                vec2 hash22(vec2 p) {
+                    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+                    p3 += dot(p3, p3.yzx + 33.33);
+                    return fract((p3.xx + p3.yz) * p3.zy);
                 }
 
                 float noise(vec2 p) {
@@ -118,194 +99,310 @@
                     vec2 f = fract(p);
                     vec2 u = f * f * (3.0 - 2.0 * f);
                     return mix(
-                        mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-                        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+                        mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), u.x),
+                        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
                         u.y
                     );
                 }
 
-                float fbm(vec2 p) {
+                float fbm3(vec2 p) {
                     float v = 0.0;
                     float a = 0.5;
-                    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-                    for (int i = 0; i < 4; i++) {
+                    for (int i = 0; i < 3; i++) {
                         v += a * noise(p);
-                        p = rot * p * 2.04 + vec2(1.7, 9.2);
+                        p = M2 * p * 2.03 + vec2(13.1, 7.7);
                         a *= 0.5;
                     }
                     return v;
                 }
 
-                // Evaluate the nocturnal teal forest canopy & volumetric light beam
-                vec3 sampleSky(vec2 uv, float aspect, float t, vec2 mOff) {
-                    vec3 deepVoid  = vec3(0.012, 0.045, 0.052);
-                    vec3 darkTeal  = vec3(0.028, 0.135, 0.148);
-                    vec3 midTeal   = vec3(0.065, 0.285, 0.295);
-                    vec3 cyanMist  = vec3(0.320, 0.720, 0.690);
-                    vec3 pureGlow  = vec3(0.920, 0.990, 0.985);
+                float ridged(vec2 p) {
+                    float n = noise(p);
+                    return 1.0 - abs(n * 2.0 - 1.0);
+                }
 
-                    // Vertical teal gradient
-                    vec3 col = mix(darkTeal, deepVoid, smoothstep(0.35, 1.02, uv.y));
+                // Blackened volcanic/tar crust & reptilian scale facets (AGHDRA surface)
+                vec3 crustVoronoi(vec2 x, float t) {
+                    vec2 n = floor(x);
+                    vec2 f = fract(x);
+                    float d1 = 8.0;
+                    float d2 = 8.0;
+                    vec2 bestId = vec2(0.0);
 
-                    // Volumetric light shaft descending from upper center-left (like the flyer)
-                    float beamX = 0.45 + mOff.x * 0.12 + (uv.y - 0.5) * 0.12;
-                    float beamDist = abs(uv.x - beamX);
-                    float beamProfile = exp(-beamDist * beamDist * 14.0);
+                    for (int j = -1; j <= 1; j++) {
+                        for (int i = -1; i <= 1; i++) {
+                            vec2 g = vec2(float(i), float(j));
+                            vec2 o = hash22(n + g);
+                            o = 0.5 + 0.42 * sin(t * 0.18 + 6.2831 * o);
+                            vec2 r = g + o - f;
+                            float d = dot(r, r);
+                            if (d < d1) {
+                                d2 = d1;
+                                d1 = d;
+                                bestId = n + g;
+                            } else if (d < d2) {
+                                d2 = d;
+                            }
+                        }
+                    }
 
-                    float rays = fbm(vec2(uv.x * 5.2 + t * 0.06, uv.y * 1.6 - t * 0.08));
-                    float rayMask = smoothstep(0.28, 0.82, rays) * beamProfile;
-                    col += midTeal * beamProfile * 0.62;
-                    col += cyanMist * rayMask * 0.34;
+                    float edge = sqrt(d2) - sqrt(d1);
+                    vec2 idHash = hash22(bestId + 19.31);
+                    float chunk = smoothstep(0.02, 0.25, edge) * (0.45 + 0.55 * idHash.x);
+                    return vec3(edge, chunk, idHash.y);
+                }
 
-                    // Drifting forest mist bands
-                    float mist1 = fbm(vec2(uv.x * 2.4 * aspect + t * 0.05, uv.y * 2.6 - t * 0.03));
-                    float mist2 = fbm(vec2(uv.x * 4.2 * aspect - t * 0.07, uv.y * 3.8 + 4.1));
-                    float mist = mist1 * 0.65 + mist2 * 0.35;
-                    col = mix(col, midTeal * 1.15, smoothstep(0.42, 0.85, mist) * 0.36);
+                float heavyWave(vec2 p, vec2 dir, float freq, float speed, float t, float sharpness) {
+                    float ph = dot(p, dir) * freq + t * speed;
+                    float s = sin(ph + 0.38 * sin(ph * 1.28 - t * 0.15));
+                    return pow(max(0.0001, 0.5 + 0.5 * s), sharpness);
+                }
 
-                    // Central glowing aura behind the illuminated FLOW logo near the waterline
-                    vec2 glowCenter = vec2(0.49 + mOff.x * 0.04, 0.56);
-                    vec2 gd = (uv - glowCenter) * vec2(aspect * 0.75, 1.45);
-                    float glowCore = exp(-dot(gd, gd) * 11.0);
-                    float glowHalo = exp(-dot(gd, gd) * 2.6);
-                    // Fade halo gently as user scrolls down so text stays crisp
-                    float heroFade = 1.0 - smoothstep(0.05, 0.55, u_scroll) * 0.58;
-                    col += cyanMist * glowHalo * 0.38 * heroFade;
-                    col += pureGlow * glowCore * 0.42 * heroFade;
+                // Monumental slow-churning dark sea
+                float oceanHeightLow(vec2 p, float t) {
+                    vec2 warp = vec2(
+                        fbm3(p * 0.085 + vec2(t * 0.032, -t * 0.025)),
+                        fbm3(p * 0.085 + vec2(-t * 0.025, t * 0.038) + vec2(4.7, 9.2))
+                    ) - 0.5;
+                    vec2 wp = p + warp * 2.5;
 
-                    // Organic dark foliage silhouettes framing left, right, and upper edges
-                    float edgeL = smoothstep(0.34, 0.0, uv.x + (fbm(vec2(uv.y * 5.0, 1.3 + t * 0.03)) - 0.5) * 0.24);
-                    float edgeR = smoothstep(0.66, 1.0, uv.x + (fbm(vec2(uv.y * 4.8, 7.2 - t * 0.03)) - 0.5) * 0.24);
-                    float canopyTop = smoothstep(0.68, 1.04, uv.y + (fbm(vec2(uv.x * 5.5 * aspect, 3.1 + t * 0.02)) - 0.5) * 0.25);
+                    float h = 0.0;
+                    h += heavyWave(wp, normalize(vec2(0.16, 0.98)), 0.34, -0.38, t, 2.2) * 1.55;
+                    h += heavyWave(wp, normalize(vec2(-0.56, 0.83)), 0.48, -0.31, t, 1.9) * 0.92;
+                    h += heavyWave(wp, normalize(vec2(0.76, 0.65)), 0.72, -0.44, t, 2.4) * 0.52;
+                    h += heavyWave(wp, normalize(vec2(-0.85, -0.52)), 0.96, 0.28, t, 1.75) * 0.28;
 
-                    // Subtle overhanging branch silhouettes in upper left/right
-                    float leaves = fbm(vec2(uv.x * 11.0 * aspect, uv.y * 11.0 + sin(t * 0.25 + uv.x * 3.0) * 0.08));
-                    float foliageMask = clamp(max(max(edgeL, edgeR), canopyTop * 0.85), 0.0, 1.0);
-                    foliageMask *= smoothstep(0.32, 0.62, leaves + foliageMask * 0.35);
+                    float billow = ridged(wp * 0.38 + vec2(0.0, -t * 0.11));
+                    h += billow * billow * 0.56;
 
-                    // Very subtle rim-light on leaves facing the central glow
-                    float rim = foliageMask * (1.0 - foliageMask) * 4.0 * (glowHalo * 0.7 + beamProfile * 0.4);
-                    col = mix(col, deepVoid * 0.65, foliageMask * 0.88);
-                    col += cyanMist * rim * 0.25;
+                    h *= (1.0 + u_surge * 0.14);
+                    return h - 1.48;
+                }
+
+                vec4 oceanSurfaceDetail(vec2 p, float t, float dist) {
+                    float baseH = oceanHeightLow(p, t);
+                    float detailFade = 1.0 - smoothstep(14.0, 56.0, dist);
+                    if (detailFade <= 0.001) {
+                        return vec4(baseH, 0.5, 0.0, 0.0);
+                    }
+
+                    vec2 flow = vec2(
+                        fbm3(p * 0.26 + vec2(t * 0.045, -t * 0.07)),
+                        fbm3(p * 0.26 + vec2(-t * 0.04, t * 0.055) + vec2(8.1, 3.4))
+                    );
+                    vec2 cp = p + (flow - 0.5) * 1.45 + vec2(0.0, -t * 0.13);
+
+                    vec3 c1 = crustVoronoi(cp * 1.18, t);
+                    vec3 c2 = crustVoronoi(M2 * cp * 2.95 + vec2(3.7, 1.9), t * 1.25);
+
+                    float fold1 = ridged(cp * 1.9 + vec2(t * 0.09, -t * 0.15));
+                    float fold2 = ridged(M2 * cp * 4.4 + vec2(-t * 0.12, t * 0.10));
+
+                    float microH =
+                        c1.y * 0.25 +
+                        c2.y * 0.10 +
+                        (fold1 * fold1) * 0.16 +
+                        fold2 * 0.06;
+
+                    float crack = (1.0 - smoothstep(0.0, 0.095, c1.x)) * smoothstep(0.42, 0.78, flow.x);
+                    float crustMask = clamp(c1.y * 0.74 + c2.y * 0.46, 0.0, 1.0);
+
+                    return vec4(baseH + microH * detailFade, c1.x, crustMask, crack * detailFade);
+                }
+
+                // Deep nocturnal forest night sky with a narrow, moody teal light column (flyer tone)
+                vec3 sampleSky(vec3 rd, vec3 lightDir, float t) {
+                    vec3 pitchBlack = vec3(0.002, 0.007, 0.009);
+                    vec3 deepForest = vec3(0.007, 0.036, 0.042);
+                    vec3 tealShaft  = vec3(0.030, 0.145, 0.155);
+                    vec3 paleMist   = vec3(0.180, 0.460, 0.450);
+                    vec3 pureLight  = vec3(0.920, 0.995, 0.985);
+
+                    float y = clamp(rd.y, 0.0, 1.0);
+                    vec3 col = mix(deepForest, pitchBlack, smoothstep(0.0, 0.48, y));
+
+                    // Narrow atmospheric teal mist column descending through the dark forest opening
+                    float beamOffset = rd.x - lightDir.x + rd.y * 0.06;
+                    float beam = exp(-beamOffset * beamOffset * 13.5);
+                    float mistTex = fbm3(vec2(rd.x * 3.8 + t * 0.018, rd.y * 3.2 - t * 0.022));
+                    col += tealShaft * beam * (0.45 + 0.55 * mistTex);
+                    col += paleMist * beam * smoothstep(0.45, 0.85, mistTex) * 0.14 * exp(-y * 2.5);
+
+                    // Distant brooding tree-line wall closing in from both left and right
+                    float sideWall = smoothstep(0.14, 0.52, abs(rd.x + 0.03));
+                    float treelineH = 0.05 + sideWall * 0.34
+                                    + fbm3(vec2(rd.x * 11.0, 2.3)) * (0.08 + sideWall * 0.16)
+                                    + noise(vec2(rd.x * 28.0, 6.1)) * 0.035;
+                    float inTrees = 1.0 - smoothstep(treelineH - 0.018, treelineH + 0.018, rd.y);
+                    col = mix(col, pitchBlack * 0.7, inTrees * 0.92);
+
+                    // Subtle low-lying nocturnal mist right above the black water
+                    float lowMist = exp(-abs(rd.y) * 16.0) * (1.0 - sideWall * 0.75);
+                    col += tealShaft * lowMist * 0.42;
+
+                    // Focused white core glow near the center waterline (echoing the flyer's glowing FLOW)
+                    float lightDot = max(dot(rd, lightDir), 0.0001);
+                    float heroPower = 1.0 - smoothstep(0.06, 0.55, u_scroll) * 0.45;
+                    float narrowGlow = pow(lightDot, 22.0);
+                    float coreGlow   = pow(lightDot, 110.0);
+
+                    col += paleMist * narrowGlow * 0.30 * heroPower * (1.0 - inTrees * 0.65);
+                    col += pureLight * coreGlow * 0.55 * heroPower * (1.0 - inTrees * 0.75);
 
                     return col;
                 }
 
-                // Height field of water ripples for normal calculation
-                float waterHeight(vec2 uv, float depth, float aspect, float t) {
-                    // Perspective-stretched coordinates so ripples compress near horizon
-                    float invD = 1.0 / (depth + 0.055);
-                    vec2 wp = vec2((uv.x - 0.5) * aspect * invD * 0.42, invD * 0.55);
+                float ggxSpec(vec3 N, vec3 V, vec3 L, float roughness) {
+                    vec3 H = normalize(V + L);
+                    float NoH = max(dot(N, H), 0.0);
+                    float a = roughness * roughness;
+                    float a2 = a * a;
+                    float denom = (NoH * NoH) * (a2 - 1.0) + 1.0;
+                    return a2 / max(3.14159 * denom * denom, 0.0005);
+                }
 
-                    float w = 0.0;
-                    w += sin(wp.y * 7.5 - t * 1.45 + fbm(wp * 0.9 + vec2(t * 0.12, 0.0)) * 3.2) * 0.36;
-                    w += fbm(vec2(wp.x * 1.8 + t * 0.16, wp.y * 3.6 - t * 0.42)) * 0.52;
-                    w += noise(vec2(wp.x * 4.5 - t * 0.25, wp.y * 9.5 - t * 0.85)) * 0.22;
-
-                    // Interactive expanding ripples from pointer moves & clicks
-                    for (int i = 0; i < 5; i++) {
-                        vec4 rip = u_ripples[i];
-                        float age = t - rip.z;
-                        if (age > 0.0 && age < 4.5 && rip.w > 0.01) {
-                            vec2 rd = uv - rip.xy;
-                            rd.x *= aspect;
-                            // Perspective foreshortening for elliptical water ripples
-                            rd.y *= 2.4;
-                            float dist = length(rd);
-                            float radius = age * 0.24;
-                            float env = exp(-abs(dist - radius) * 24.0) * exp(-age * 0.95) * rip.w;
-                            w += sin((dist - radius) * 52.0) * env * 0.72;
-                        }
-                    }
-                    return w;
+                vec3 toneMap(vec3 x) {
+                    const float a = 2.51;
+                    const float b = 0.03;
+                    const float c = 2.43;
+                    const float d = 0.59;
+                    const float e = 0.14;
+                    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
                 }
 
                 void main() {
-                    vec2 uv = gl_FragCoord.xy / u_res.xy;
-                    float aspect = u_res.x / max(u_res.y, 1.0);
+                    vec2 uv = (gl_FragCoord.xy - 0.5 * u_res.xy) / max(u_res.y, 1.0);
                     float t = u_time;
-                    vec2 mOff = (u_mouse - 0.5);
 
-                    // Waterline gently rises as user scrolls down into the reflection
-                    float horizon = min(0.68, 0.47 + u_scroll * 0.16);
+                    vec2 m = (u_mouse - 0.5);
+                    float camSwayX = sin(t * 0.14) * 0.75 + m.x * 1.4;
+                    float camSwayY = sin(t * 0.24) * 0.16 + cos(t * 0.17) * 0.09;
+                    float camZ = t * 0.46;
 
-                    if (uv.y >= horizon) {
-                        vec3 skyCol = sampleSky(uv, aspect, t, mOff);
+                    vec3 ro = vec3(camSwayX, 2.38 + camSwayY - u_scroll * 0.32, camZ);
 
-                        // Soft atmospheric mist right along the waterline
-                        float lineMist = exp(-pow((uv.y - horizon) * 14.0, 2.0));
-                        skyCol += vec3(0.24, 0.58, 0.56) * lineMist * 0.16;
+                    float pitch = -0.065 - u_scroll * 0.10 + m.y * 0.07;
+                    float yaw = m.x * 0.12 + sin(t * 0.09) * 0.03;
 
-                        // Subtle vignette
-                        float vig = smoothstep(1.35, 0.35, length((uv - 0.5) * vec2(aspect * 0.75, 1.0)));
-                        skyCol *= mix(0.62, 1.0, vig);
+                    vec3 fwd = normalize(vec3(sin(yaw), pitch, cos(yaw)));
+                    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+                    vec3 up = cross(fwd, right);
 
-                        gl_FragColor = vec4(clamp(skyCol, 0.0, 1.0), 1.0);
-                        return;
+                    float fov = 1.32;
+                    vec3 rd = normalize(fwd * fov + right * uv.x + up * uv.y);
+
+                    // Light source centered slightly left like the flyer's glowing FLOW above the water
+                    vec3 lightDir = normalize(vec3(-0.03 + sin(t * 0.07) * 0.04, 0.09 - u_scroll * 0.02, 1.0));
+
+                    vec3 col = sampleSky(rd, lightDir, t);
+
+                    float maxDist = 70.0;
+                    float rayT = 0.35;
+                    float prevT = rayT;
+                    bool hit = false;
+                    float maxWaveY = 2.55;
+
+                    if (rd.y < 0.24) {
+                        for (int i = 0; i < 44; i++) {
+                            vec3 p = ro + rd * rayT;
+                            if (p.y > maxWaveY && rd.y > 0.0) break;
+                            float h = p.y - oceanHeightLow(p.xz, t);
+                            if (h < 0.008) {
+                                hit = true;
+                                break;
+                            }
+                            prevT = rayT;
+                            float stepLen = max(h * 0.44, 0.06 + rayT * 0.026);
+                            rayT += stepLen;
+                            if (rayT > maxDist) break;
+                        }
                     }
 
-                    // --- Water surface below the horizon ---
-                    float depth = horizon - uv.y;
+                    if (hit) {
+                        float lo = prevT;
+                        float hi = rayT;
+                        for (int j = 0; j < 4; j++) {
+                            float mid = 0.5 * (lo + hi);
+                            vec3 pm = ro + rd * mid;
+                            float hm = pm.y - oceanHeightLow(pm.xz, t);
+                            if (hm < 0.0) hi = mid;
+                            else lo = mid;
+                        }
+                        rayT = 0.5 * (lo + hi);
+                        vec3 pos = ro + rd * rayT;
 
-                    // Finite-difference normal of the water surface
-                    float eps = 0.0028;
-                    float hC = waterHeight(uv, depth, aspect, t);
-                    float hX = waterHeight(uv + vec2(eps, 0.0), depth, aspect, t);
-                    float hY = waterHeight(uv + vec2(0.0, eps), max(0.0005, depth - eps), aspect, t);
-                    vec2 norm = vec2(hX - hC, hY - hC) / eps;
+                        float eps = mix(0.022, 0.12, clamp(rayT / 45.0, 0.0, 1.0));
+                        vec4 sC = oceanSurfaceDetail(pos.xz, t, rayT);
+                        float hL = oceanSurfaceDetail(pos.xz - vec2(eps, 0.0), t, rayT).x;
+                        float hR = oceanSurfaceDetail(pos.xz + vec2(eps, 0.0), t, rayT).x;
+                        float hD = oceanSurfaceDetail(pos.xz - vec2(0.0, eps), t, rayT).x;
+                        float hU = oceanSurfaceDetail(pos.xz + vec2(0.0, eps), t, rayT).x;
 
-                    // Distort reflected UV using water normal (stronger shimmer closer to viewer)
-                    float distortScale = mix(0.0055, 0.017, smoothstep(0.0, 0.45, depth));
-                    vec2 reflUV = vec2(
-                        clamp(uv.x + norm.x * distortScale * 0.85, 0.01, 0.99),
-                        clamp(horizon + depth * 0.92 + norm.y * distortScale * 1.45, horizon + 0.002, 0.99)
-                    );
+                        vec3 N = normalize(vec3(hL - hR, 2.0 * eps, hD - hU));
+                        vec3 V = -rd;
 
-                    vec3 reflCol = sampleSky(reflUV, aspect, t, mOff);
+                        float crustMask = sC.z;
+                        float crackMask = sC.w;
 
-                    // Crisp silver-white shimmer column echoing the flyer's luminous water reflection
-                    float colCenter = 0.49 + mOff.x * 0.04 + sin(depth * 11.0 + t * 0.6) * 0.015;
-                    float colSpread = mix(0.16, 0.27, smoothstep(0.0, 0.45, depth));
-                    float inColumn = exp(-pow((uv.x - colCenter) / colSpread, 2.0));
+                        float roughness = mix(0.085, 0.32, crustMask);
+                        float fresnel = 0.03 + 0.97 * pow(max(0.0001, 1.0 - max(dot(N, V), 0.0)), 4.8);
 
-                    // Broken horizontal light ribbons on dark water (signature texture of the flyer)
-                    float ribbonField = norm.y * 0.42 + hC * 0.55;
-                    float brightRibbon = smoothstep(0.46, 0.76, ribbonField) * inColumn;
-                    float fineSparkle  = smoothstep(0.72, 0.92, ribbonField) * inColumn;
+                        vec3 R = reflect(rd, N);
+                        R.y = max(R.y, 0.005);
+                        vec3 envRefl = sampleSky(R, lightDir, t);
 
-                    float scrollDim = 1.0 - smoothstep(0.08, 0.65, u_scroll) * 0.52;
+                        // Near-pitch-black obsidian/tar ocean body
+                        float heightNorm = clamp((pos.y + 1.65) / 3.0, 0.0, 1.0);
+                        vec3 obsidianBase = mix(vec3(0.001, 0.004, 0.005), vec3(0.005, 0.022, 0.026), heightNorm);
 
-                    // Deep dark-teal water absorption base
-                    vec3 waterDeep = vec3(0.010, 0.036, 0.044);
-                    float fresnel = mix(0.48, 0.82, smoothstep(0.0, 0.35, depth));
-                    vec3 waterCol = mix(waterDeep, reflCol * 0.92, fresnel);
+                        // Subtle dark-teal canopy shadow framing left and right water edges
+                        float channelOpen = exp(-pow((uv.x + 0.02) * 1.55, 2.0));
+                        float canopyShade = mix(0.24, 1.0, channelOpen);
 
-                    // Add luminous pale-mint & pure-white specular ripples
-                    vec3 mintWaterLight = vec3(0.76, 0.93, 0.91);
-                    vec3 pureSparkle    = vec3(0.97, 1.00, 0.99);
-                    waterCol += mintWaterLight * brightRibbon * 0.36 * scrollDim;
-                    waterCol += pureSparkle * fineSparkle * 0.32 * scrollDim;
+                        // High-contrast crisp silver-white reflection broken over black viscous waves (flyer signature)
+                        float specSharp = ggxSpec(N, V, lightDir, roughness * 0.62);
+                        float specBroad = ggxSpec(N, V, lightDir, min(0.55, roughness + 0.18));
+                        float nDotL = max(dot(N, lightDir), 0.0);
+                        float scrollSoften = 1.0 - smoothstep(0.12, 0.65, u_scroll) * 0.42;
 
-                    // Subtle crimson glimmer in the lower-right reflection (echoing the red flower)
-                    vec2 flowerPos = vec2(0.72, max(0.06, 0.16 - u_scroll * 0.06));
-                    vec2 fd = (uv - flowerPos) * vec2(aspect * 2.2, 4.5);
-                    float flowerGlow = exp(-dot(fd, fd) * 2.8) * smoothstep(0.25, 0.75, ribbonField);
-                    waterCol += vec3(0.78, 0.08, 0.07) * flowerGlow * 0.45 * scrollDim;
+                        // Sharp thresholded glint to echo the flyer's stark white-on-black reflection pools
+                        float starkGlint = smoothstep(0.55, 2.4, specSharp * nDotL * (0.4 + 0.8 * fresnel));
 
-                    // Soft misty seam right at the waterline
-                    float seam = exp(-pow(depth * 24.0, 2.0));
-                    waterCol = mix(waterCol, vec3(0.14, 0.38, 0.38), seam * 0.25);
+                        vec3 specCol =
+                            vec3(0.95, 1.00, 0.99) * (specSharp * 0.22 * nDotL + starkGlint * 0.68) * canopyShade * scrollSoften +
+                            vec3(0.26, 0.64, 0.62) * specBroad * 0.11 * nDotL * canopyShade * scrollSoften;
 
-                    // Dark rocky bank framing bottom-left & bottom-right corners
-                    float rockL = smoothstep(0.28, -0.02, uv.x + uv.y * 0.55 + (fbm(uv * 9.0) - 0.5) * 0.12);
-                    float rockR = smoothstep(0.74, 1.04, uv.x - uv.y * 0.45 + (fbm(uv * 8.5 + 4.2) - 0.5) * 0.12);
-                    float rocks = clamp(max(rockL, rockR), 0.0, 1.0);
-                    waterCol = mix(waterCol, vec3(0.008, 0.022, 0.026), rocks * 0.85);
+                        // Faint dark-emerald translucency at tallest crests
+                        float sss = pow(max(dot(V, -lightDir + N * 0.45), 0.0001), 4.5) * smoothstep(0.45, 1.0, heightNorm);
+                        vec3 sssCol = vec3(0.04, 0.25, 0.25) * sss * 0.45 * canopyShade;
 
-                    // Overall gentle darkening when scrolled into content for effortless reading
-                    waterCol *= mix(1.0, 0.78, smoothstep(0.1, 0.55, u_scroll));
+                        // Rare subtle crimson glint in deep crevices on the right (flyer red flower memory)
+                        float rightAccent = smoothstep(0.05, 0.55, uv.x) * smoothstep(-0.05, -0.45, uv.y);
+                        vec3 crimsonVein = vec3(0.75, 0.06, 0.05) * crackMask * rightAccent * (0.4 + 0.6 * fresnel) * 0.55;
 
-                    gl_FragColor = vec4(clamp(waterCol, 0.0, 1.0), 1.0);
+                        vec3 seaCol = obsidianBase * (0.4 + 0.6 * heightNorm);
+                        seaCol = mix(seaCol, envRefl * 0.62 * canopyShade, fresnel * mix(0.85, 0.35, crustMask));
+                        seaCol += sssCol + specCol + crimsonVein;
+
+                        // Dark nocturnal teal mist fog
+                        float fogFactor = 1.0 - exp(-rayT * rayT * 0.00068);
+                        vec3 fogCol = sampleSky(normalize(vec3(rd.x, max(rd.y, 0.01), rd.z)), lightDir, t);
+                        col = mix(seaCol, fogCol, clamp(fogFactor, 0.0, 0.97));
+                    }
+
+                    // Keep foreground text crisp when scrolled down
+                    col *= mix(1.0, 0.72, smoothstep(0.10, 0.55, u_scroll));
+
+                    // Deep dark forest vignette
+                    float vig = smoothstep(1.22, 0.22, length(uv * vec2(0.88, 1.02)));
+                    col *= mix(0.26, 1.0, vig);
+
+                    // Filmic dark tone map + subtle cinematic grain
+                    col = toneMap(col * 0.92);
+                    float grain = (hash21(gl_FragCoord.xy + fract(t * 23.7) * 100.0) - 0.5) * 0.022;
+                    col = clamp(col + grain, 0.0, 1.0);
+
+                    gl_FragColor = vec4(col, 1.0);
                 }
             `;
 
@@ -315,6 +412,7 @@
                 gl.shaderSource(shader, src);
                 gl.compileShader(shader);
                 if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    console.error("V11 AGHDRA shader compile error:", gl.getShaderInfoLog(shader));
                     gl.deleteShader(shader);
                     return null;
                 }
@@ -323,12 +421,14 @@
 
             const vs = compile(gl.VERTEX_SHADER, vsSource);
             const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+
             if (vs && fs) {
                 const prog = gl.createProgram();
                 if (prog) {
                     gl.attachShader(prog, vs);
                     gl.attachShader(prog, fs);
                     gl.linkProgram(prog);
+
                     if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
                         gl.useProgram(prog);
 
@@ -348,11 +448,11 @@
                         const uTime = gl.getUniformLocation(prog, "u_time");
                         const uMouse = gl.getUniformLocation(prog, "u_mouse");
                         const uScroll = gl.getUniformLocation(prog, "u_scroll");
-                        const uRipples = gl.getUniformLocation(prog, "u_ripples");
-                        const rippleArray = new Float32Array(MAX_RIPPLES * 4);
+                        const uSurge = gl.getUniformLocation(prog, "u_surge");
 
                         const resizeGL = () => {
-                            const scale = Math.min(window.devicePixelRatio || 1, 1.35) * 0.72;
+                            const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+                            const scale = window.innerWidth < 768 ? dpr * 0.58 : dpr * 0.68;
                             const w = Math.max(1, Math.floor(window.innerWidth * scale));
                             const h = Math.max(1, Math.floor(window.innerHeight * scale));
                             glCanvas.width = w;
@@ -363,30 +463,30 @@
                         resizeGL();
                         window.addEventListener("resize", resizeGL);
 
-                        const renderGL = () => {
-                            const t = getTimeSec();
-                            pointer.x += (pointer.tx - pointer.x) * 0.04;
-                            pointer.y += (pointer.ty - pointer.y) * 0.04;
-                            smoothScroll += (scrollRatio - smoothScroll) * 0.05;
+                        const start = performance.now();
+                        let last = start;
 
-                            for (let i = 0; i < MAX_RIPPLES; i++) {
-                                rippleArray[i * 4 + 0] = ripples[i].x;
-                                rippleArray[i * 4 + 1] = ripples[i].y;
-                                rippleArray[i * 4 + 2] = ripples[i].t;
-                                rippleArray[i * 4 + 3] = ripples[i].strength;
-                            }
+                        const render = (now: number) => {
+                            const dt = Math.min(0.05, (now - last) * 0.001);
+                            last = now;
+                            const t = (now - start) * 0.001;
+
+                            pointer.x += (pointer.tx - pointer.x) * 0.025;
+                            pointer.y += (pointer.ty - pointer.y) * 0.025;
+                            smoothScroll += (scrollRatio - smoothScroll) * 0.04;
+                            surgeImpulse = Math.max(0, surgeImpulse - dt * 0.45);
 
                             gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
                             gl.uniform1f(uTime, t);
                             gl.uniform2f(uMouse, pointer.x, pointer.y);
                             gl.uniform1f(uScroll, smoothScroll);
-                            gl.uniform4fv(uRipples, rippleArray);
-                            gl.drawArrays(gl.TRIANGLES, 0, 6);
+                            gl.uniform1f(uSurge, surgeImpulse);
 
-                            glAnimId = requestAnimationFrame(renderGL);
+                            gl.drawArrays(gl.TRIANGLES, 0, 6);
+                            glAnimId = requestAnimationFrame(render);
                         };
 
-                        glAnimId = requestAnimationFrame(renderGL);
+                        glAnimId = requestAnimationFrame(render);
                     }
                 }
             }
@@ -394,231 +494,436 @@
     }
 
     // ------------------------------------------------------------
-    // Layer 2: 2D Canvas Forest Fireflies, Water Ripple Rings & The Lone Red Flower
+    // Layer 2: Procedural Lush Nocturnal Forest Canopy, Overhanging Branches & Rocks
+    // Pre-rendered into parallax layers for dense, organic foliage at silky 60fps
     // ------------------------------------------------------------
-    let floraAnimId = 0;
+    let forestAnimId = 0;
 
-    if (floraCanvas) {
-        const ctx = floraCanvas.getContext("2d");
+    if (forestCanvas) {
+        const ctx = forestCanvas.getContext("2d");
         if (ctx) {
             let width = 0;
             let height = 0;
             let dpr = 1;
 
-            interface Mote {
-                x: number;
-                y: number;
-                vx: number;
-                vy: number;
-                r: number;
+            // Deterministic PRNG so the overgrown forest looks consistently composed
+            const makeRng = (seed: number) => {
+                let s = seed >>> 0;
+                return () => {
+                    s = (s * 1664525 + 1013904223) >>> 0;
+                    return s / 4294967296;
+                };
+            };
+
+            interface FoliageLayer {
+                canvas: HTMLCanvasElement;
+                depth: number;
+                swayAmp: number;
+                swaySpeed: number;
                 phase: number;
-                speed: number;
-                hue: "mint" | "white" | "crimson";
+                anchorX: number;
+                anchorY: number;
             }
 
-            let motes: Mote[] = [];
+            let layers: FoliageLayer[] = [];
 
-            const buildScene = () => {
-                dpr = Math.min(window.devicePixelRatio || 1, 2);
-                width = window.innerWidth;
-                height = window.innerHeight;
-                floraCanvas.width = Math.floor(width * dpr);
-                floraCanvas.height = Math.floor(height * dpr);
-                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const drawLeaf = (
+                lctx: CanvasRenderingContext2D,
+                x: number,
+                y: number,
+                len: number,
+                wid: number,
+                angle: number,
+                fill: string
+            ) => {
+                lctx.save();
+                lctx.translate(x, y);
+                lctx.rotate(angle);
+                lctx.fillStyle = fill;
+                lctx.beginPath();
+                lctx.moveTo(0, 0);
+                lctx.quadraticCurveTo(len * 0.48, -wid, len, 0);
+                lctx.quadraticCurveTo(len * 0.48, wid, 0, 0);
+                lctx.fill();
+                lctx.restore();
+            };
 
-                const count = width < 640 ? 28 : 48;
-                motes = [];
+            const drawLeafCluster = (
+                lctx: CanvasRenderingContext2D,
+                cx: number,
+                cy: number,
+                radius: number,
+                count: number,
+                rng: () => number,
+                darkColor: string,
+                rimColor: string,
+                lightX: number,
+                lightY: number
+            ) => {
+                // Direction toward the central glowing water/logo for backlit foliage rim
+                const dx = lightX - cx;
+                const dy = lightY - cy;
+                const dLen = Math.max(1, Math.hypot(dx, dy));
+                const rx = (dx / dLen) * 2.2;
+                const ry = (dy / dLen) * 2.2;
+
+                const leaves: Array<{ x: number; y: number; len: number; wid: number; ang: number }> = [];
                 for (let i = 0; i < count; i++) {
-                    const rand = (i * 0.6180339887) % 1;
-                    motes.push({
-                        x: ((i * 0.31 + 0.09) % 1) * width,
-                        y: ((i * 0.43 + 0.05) % 1) * height,
-                        vx: (i % 2 === 0 ? 1 : -1) * (4 + (i % 5) * 2.2),
-                        vy: -(5 + (i % 4) * 2.5),
-                        r: 1.1 + (i % 4) * 0.75,
-                        phase: i * 1.37,
-                        speed: 1.0 + rand * 1.4,
-                        hue: i % 17 === 0 ? "crimson" : i % 3 === 0 ? "white" : "mint",
-                    });
+                    const a = rng() * Math.PI * 2;
+                    const r = Math.sqrt(rng()) * radius;
+                    const lx = cx + Math.cos(a) * r;
+                    const ly = cy + Math.sin(a) * r;
+                    const len = radius * (0.28 + rng() * 0.46);
+                    const wid = len * (0.24 + rng() * 0.22);
+                    const ang = a + (rng() - 0.5) * 1.1;
+                    leaves.push({ x: lx, y: ly, len, wid, ang });
+                }
+
+                // Backlit teal/mint rim pass (facing the glowing center, just like the flyer)
+                for (const lf of leaves) {
+                    drawLeaf(lctx, lf.x + rx, lf.y + ry, lf.len * 1.03, lf.wid * 1.03, lf.ang, rimColor);
+                }
+                // Deep dark silhouette pass
+                for (const lf of leaves) {
+                    drawLeaf(lctx, lf.x, lf.y, lf.len, lf.wid, lf.ang, darkColor);
                 }
             };
 
-            const drawLoneRedFlower = (t: number) => {
-                // Positioned in the lower-right waterside, echoing the lone poppy on the flyer
-                const scrollFade = Math.max(0.18, 1 - smoothScroll * 0.75);
-                const sway = Math.sin(t * 1.25) * 0.07 + (pointer.x - 0.5) * 0.06;
-                const fx = width * (width < 640 ? 0.76 : 0.72) + (pointer.x - 0.5) * 14;
-                const fy = height * (0.83 + smoothScroll * 0.06);
-                const scale = Math.max(0.75, Math.min(1.15, Math.min(width, height) / 760));
+            const drawBranch = (
+                lctx: CanvasRenderingContext2D,
+                x: number,
+                y: number,
+                len: number,
+                angle: number,
+                thickness: number,
+                depth: number,
+                rng: () => number,
+                darkColor: string,
+                rimColor: string,
+                lightX: number,
+                lightY: number
+            ) => {
+                if (depth <= 0 || len < 8) return;
 
-                ctx.save();
-                ctx.globalAlpha = 0.92 * scrollFade;
+                const bend = (rng() - 0.5) * 0.45;
+                const midX = x + Math.cos(angle + bend * 0.5) * len * 0.52;
+                const midY = y + Math.sin(angle + bend * 0.5) * len * 0.52;
+                const endX = x + Math.cos(angle + bend) * len;
+                const endY = y + Math.sin(angle + bend) * len;
 
-                // Subtle crimson water reflection ripples directly beneath the flower
-                for (let i = 0; i < 6; i++) {
-                    const ry = fy + (16 + i * 7.5) * scale;
-                    const waveShift = Math.sin(t * 2.4 + i * 1.3) * (5 + i * 1.6);
-                    const rw = (22 - i * 2.4) * scale;
-                    const rh = 2.2 * scale;
-                    ctx.fillStyle = `rgba(210, 28, 22, ${(0.24 - i * 0.032).toFixed(3)})`;
-                    ctx.beginPath();
-                    ctx.ellipse(fx + waveShift, ry, Math.max(3, rw), rh, 0, 0, Math.PI * 2);
-                    ctx.fill();
+                // Subtle rim along branch edge
+                lctx.strokeStyle = rimColor;
+                lctx.lineWidth = thickness + 1.2;
+                lctx.lineCap = "round";
+                lctx.beginPath();
+                lctx.moveTo(x + 1, y + 1);
+                lctx.quadraticCurveTo(midX + 1, midY + 1, endX + 1, endY + 1);
+                lctx.stroke();
+
+                // Main dark branch
+                lctx.strokeStyle = darkColor;
+                lctx.lineWidth = thickness;
+                lctx.beginPath();
+                lctx.moveTo(x, y);
+                lctx.quadraticCurveTo(midX, midY, endX, endY);
+                lctx.stroke();
+
+                // Dense foliage bursts on mid & terminal twigs
+                if (depth <= 3) {
+                    const clusterR = Math.max(18, len * (0.48 + rng() * 0.35));
+                    const leafCount = Math.round(14 + depth * 6);
+                    drawLeafCluster(lctx, endX, endY, clusterR, leafCount, rng, darkColor, rimColor, lightX, lightY);
+                    if (depth <= 2) {
+                        drawLeafCluster(
+                            lctx,
+                            midX,
+                            midY,
+                            clusterR * 0.72,
+                            Math.round(leafCount * 0.65),
+                            rng,
+                            darkColor,
+                            rimColor,
+                            lightX,
+                            lightY
+                        );
+                    }
                 }
 
-                // Stem emerging from dark bank
+                // Recurse into sub-branches
+                const subCount = depth > 2 ? 2 + (rng() > 0.45 ? 1 : 0) : 2;
+                for (let i = 0; i < subCount; i++) {
+                    const spread = (i - (subCount - 1) * 0.5) * (0.55 + rng() * 0.35) + (rng() - 0.5) * 0.25;
+                    const tPos = 0.55 + rng() * 0.45;
+                    const bx = x + (endX - x) * tPos;
+                    const by = y + (endY - y) * tPos;
+                    drawBranch(
+                        lctx,
+                        bx,
+                        by,
+                        len * (0.64 + rng() * 0.16),
+                        angle + bend + spread,
+                        Math.max(1.2, thickness * 0.66),
+                        depth - 1,
+                        rng,
+                        darkColor,
+                        rimColor,
+                        lightX,
+                        lightY
+                    );
+                }
+            };
+
+            const drawRockAndUndergrowth = (
+                lctx: CanvasRenderingContext2D,
+                w: number,
+                h: number,
+                rng: () => number,
+                lightX: number,
+                lightY: number
+            ) => {
+                // Jagged rocky banks in lower-left and lower-right (echoing flyer foreground)
+                const drawBank = (pts: Array<[number, number]>, rimShiftX: number) => {
+                    lctx.fillStyle = "rgba(38, 112, 108, 0.18)";
+                    lctx.beginPath();
+                    lctx.moveTo(pts[0][0] + rimShiftX, pts[0][1] - 2);
+                    for (let i = 1; i < pts.length; i++) {
+                        lctx.lineTo(pts[i][0] + rimShiftX, pts[i][1] - 2);
+                    }
+                    lctx.closePath();
+                    lctx.fill();
+
+                    lctx.fillStyle = "#010607";
+                    lctx.beginPath();
+                    lctx.moveTo(pts[0][0], pts[0][1]);
+                    for (let i = 1; i < pts.length; i++) {
+                        lctx.lineTo(pts[i][0], pts[i][1]);
+                    }
+                    lctx.closePath();
+                    lctx.fill();
+                };
+
+                drawBank(
+                    [
+                        [-30, h + 30],
+                        [-30, h * 0.68],
+                        [w * 0.08, h * 0.72],
+                        [w * 0.16, h * 0.78],
+                        [w * 0.24, h * 0.84],
+                        [w * 0.30, h * 0.94],
+                        [w * 0.34, h + 30],
+                    ],
+                    3
+                );
+
+                drawBank(
+                    [
+                        [w + 30, h + 30],
+                        [w + 30, h * 0.66],
+                        [w * 0.90, h * 0.72],
+                        [w * 0.83, h * 0.80],
+                        [w * 0.74, h * 0.87],
+                        [w * 0.66, h * 0.95],
+                        [w * 0.62, h + 30],
+                    ],
+                    -3
+                );
+
+                // Ferns & dark bushes sprouting from both banks
+                for (let i = 0; i < 16; i++) {
+                    const isLeft = i < 8;
+                    const fx = isLeft ? w * (0.01 + rng() * 0.19) : w * (0.80 + rng() * 0.19);
+                    const fy = h * (0.66 + rng() * 0.30);
+                    drawLeafCluster(
+                        lctx,
+                        fx,
+                        fy,
+                        Math.min(w, h) * (0.04 + rng() * 0.045),
+                        24,
+                        rng,
+                        "#02090b",
+                        "rgba(45, 130, 124, 0.17)",
+                        lightX,
+                        lightY
+                    );
+                }
+            };
+
+            const drawSubtleRedFlower = (t: number) => {
+                // One lone deep-crimson flower tucked by the lower-right bank (flyer homage)
+                const scrollFade = Math.max(0.15, 1 - smoothScroll * 0.85);
+                const fx = width * (width < 640 ? 0.78 : 0.73) + (pointer.x - 0.5) * 10;
+                const fy = height * (0.86 + smoothScroll * 0.05);
+                const sc = Math.max(0.65, Math.min(0.95, Math.min(width, height) / 860));
+                const sway = Math.sin(t * 0.9) * 0.05;
+
+                ctx.save();
+                ctx.globalAlpha = 0.88 * scrollFade;
                 ctx.translate(fx, fy);
                 ctx.rotate(sway);
-                ctx.scale(scale, scale);
+                ctx.scale(sc, sc);
 
-                ctx.strokeStyle = "rgba(18, 46, 36, 0.88)";
-                ctx.lineWidth = 2.4;
+                // Dark stem
+                ctx.strokeStyle = "rgba(8, 28, 22, 0.95)";
+                ctx.lineWidth = 2;
                 ctx.beginPath();
-                ctx.moveTo(4, 28);
-                ctx.quadraticCurveTo(9, 12, 0, 0);
+                ctx.moveTo(3, 24);
+                ctx.quadraticCurveTo(7, 10, 0, 0);
                 ctx.stroke();
 
-                // Soft crimson glow behind the blossom
-                const halo = ctx.createRadialGradient(0, -4, 2, 0, -4, 34);
-                halo.addColorStop(0, "rgba(225, 32, 24, 0.34)");
-                halo.addColorStop(1, "rgba(225, 32, 24, 0)");
+                // Soft dark-red glow
+                const halo = ctx.createRadialGradient(0, -3, 1, 0, -3, 24);
+                halo.addColorStop(0, "rgba(190, 20, 16, 0.28)");
+                halo.addColorStop(1, "rgba(190, 20, 16, 0)");
                 ctx.fillStyle = halo;
                 ctx.beginPath();
-                ctx.arc(0, -4, 34, 0, Math.PI * 2);
+                ctx.arc(0, -3, 24, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Layered poppy-like crimson petals
-                const drawPetal = (
-                    cx: number,
-                    cy: number,
-                    rx: number,
-                    ry: number,
-                    rot: number,
-                    c0: string,
-                    c1: string
-                ) => {
+                const petal = (cx: number, cy: number, rx: number, ry: number, rot: number, c0: string, c1: string) => {
                     ctx.save();
                     ctx.translate(cx, cy);
                     ctx.rotate(rot);
-                    const grad = ctx.createRadialGradient(-rx * 0.2, -ry * 0.2, 1, 0, 0, Math.max(rx, ry));
-                    grad.addColorStop(0, c0);
-                    grad.addColorStop(1, c1);
-                    ctx.fillStyle = grad;
+                    const g = ctx.createRadialGradient(-rx * 0.2, -ry * 0.2, 1, 0, 0, Math.max(rx, ry));
+                    g.addColorStop(0, c0);
+                    g.addColorStop(1, c1);
+                    ctx.fillStyle = g;
                     ctx.beginPath();
                     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
                     ctx.fill();
                     ctx.restore();
                 };
 
-                // Back petals (deep shadow crimson)
-                drawPetal(-9, -7, 11, 8.5, -0.55, "#b31712", "#590807");
-                drawPetal(9, -6, 12, 8.5, 0.48, "#c71c15", "#660a08");
-                // Main glowing petals
-                drawPetal(-5, 0, 12.5, 9, -0.22, "#e82c20", "#8a0e0a");
-                drawPetal(6, 1, 11.5, 8.2, 0.3, "#de241a", "#780c09");
-                drawPetal(0, -10, 9.5, 7.5, 0.08, "#f03a2a", "#9c120d");
+                petal(-8, -5, 9.5, 7, -0.55, "#9c120d", "#3d0404");
+                petal(8, -4, 10, 7, 0.45, "#b31711", "#470505");
+                petal(-4, 1, 10.5, 7.5, -0.2, "#cc1e16", "#5e0706");
+                petal(5, 1, 9.5, 7, 0.28, "#bf1912", "#4d0605");
+                petal(0, -8, 8, 6.2, 0.08, "#d9261c", "#6e0907");
 
-                // Dark velvety flower center
-                ctx.fillStyle = "#1d0606";
+                ctx.fillStyle = "#120303";
                 ctx.beginPath();
-                ctx.ellipse(0, -3, 4.2, 3.2, -0.1, 0, Math.PI * 2);
+                ctx.ellipse(0, -2, 3.5, 2.6, 0, 0, Math.PI * 2);
                 ctx.fill();
 
                 ctx.restore();
             };
 
-            const drawWaterRippleRings = (t: number) => {
-                for (let i = 0; i < MAX_RIPPLES; i++) {
-                    const r = ripples[i];
-                    const age = t - r.t;
-                    if (age <= 0 || age >= 3.6 || r.strength <= 0.01) continue;
+            const buildForestLayers = () => {
+                dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+                width = window.innerWidth;
+                height = window.innerHeight;
+                forestCanvas.width = Math.floor(width * dpr);
+                forestCanvas.height = Math.floor(height * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-                    const sx = r.x * width;
-                    const sy = (1.0 - r.y) * height;
-                    const progress = age / 3.6;
-                    const rx = (18 + progress * Math.min(width, height) * 0.34) * (0.7 + r.strength * 0.35);
-                    const ry = rx * 0.36;
-                    const alpha = Math.pow(1 - progress, 2) * 0.34 * r.strength;
+                const pad = 48;
+                const lw = width + pad * 2;
+                const lh = height + pad * 2;
+                const minDim = Math.min(width, height);
+                const lightX = lw * 0.48;
+                const lightY = lh * 0.44;
+                const isMobile = width < 640;
+                const reach = isMobile ? 0.72 : 1.0;
 
-                    ctx.save();
-                    ctx.strokeStyle = `rgba(195, 248, 242, ${alpha.toFixed(3)})`;
-                    ctx.lineWidth = 1.2;
-                    ctx.beginPath();
-                    ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-                    ctx.stroke();
+                const makeLayerCanvas = () => {
+                    const c = document.createElement("canvas");
+                    c.width = Math.floor(lw * dpr);
+                    c.height = Math.floor(lh * dpr);
+                    const lctx = c.getContext("2d")!;
+                    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    return { c, lctx };
+                };
 
-                    if (progress > 0.08) {
-                        ctx.strokeStyle = `rgba(126, 232, 223, ${(alpha * 0.55).toFixed(3)})`;
-                        ctx.beginPath();
-                        ctx.ellipse(sx, sy, rx * 0.65, ry * 0.65, 0, 0, Math.PI * 2);
-                        ctx.stroke();
-                    }
-                    ctx.restore();
-                }
+                // Layer A: Mid-distant dense forest canopy wall & overhanging central-left bough (flyer signature)
+                const layA = makeLayerCanvas();
+                const rngA = makeRng(11023);
+                const darkA = "#031012";
+                const rimA = "rgba(62, 168, 158, 0.24)";
+
+                // Left & right dense mid-distance forest walls
+                drawBranch(layA.lctx, pad - 10, pad + height * 0.30, minDim * 0.26 * reach, -0.18, 12, 5, rngA, darkA, rimA, lightX, lightY);
+                drawBranch(layA.lctx, pad - 10, pad + height * 0.56, minDim * 0.24 * reach, -0.35, 11, 5, rngA, darkA, rimA, lightX, lightY);
+                drawBranch(layA.lctx, pad + width + 10, pad + height * 0.26, minDim * 0.27 * reach, Math.PI + 0.16, 12, 5, rngA, darkA, rimA, lightX, lightY);
+                drawBranch(layA.lctx, pad + width + 10, pad + height * 0.54, minDim * 0.25 * reach, Math.PI + 0.34, 11, 5, rngA, darkA, rimA, lightX, lightY);
+
+                // Overhanging canopy crest jutting into the top-left / upper-center sky like the flyer
+                drawBranch(layA.lctx, pad + width * 0.18, pad - 12, minDim * 0.25 * reach, Math.PI * 0.42, 11, 5, rngA, darkA, rimA, lightX, lightY);
+                drawBranch(layA.lctx, pad + width * 0.80, pad - 12, minDim * 0.22 * reach, Math.PI * 0.62, 10, 4, rngA, darkA, rimA, lightX, lightY);
+
+                // Layer B: Close dark overhanging tree limbs framing upper-left, right & sides
+                const layB = makeLayerCanvas();
+                const rngB = makeRng(23061);
+                const darkB = "#01080a";
+                const rimB = "rgba(92, 206, 196, 0.22)";
+
+                // Heavy left overhanging boughs
+                drawBranch(layB.lctx, pad - 18, pad + height * 0.04, minDim * 0.28 * reach, 0.42, 15, 5, rngB, darkB, rimB, lightX, lightY);
+                drawBranch(layB.lctx, pad - 18, pad + height * 0.42, minDim * 0.22 * reach, -0.05, 12, 4, rngB, darkB, rimB, lightX, lightY);
+                // Heavy right dense woodland boughs
+                drawBranch(layB.lctx, pad + width + 18, pad + height * 0.08, minDim * 0.26 * reach, Math.PI - 0.38, 14, 5, rngB, darkB, rimB, lightX, lightY);
+                drawBranch(layB.lctx, pad + width + 18, pad + height * 0.44, minDim * 0.23 * reach, Math.PI + 0.08, 12, 4, rngB, darkB, rimB, lightX, lightY);
+                // Top canopy fringe
+                drawBranch(layB.lctx, pad + width * 0.04, pad - 16, minDim * 0.24 * reach, Math.PI * 0.36, 13, 4, rngB, darkB, rimB, lightX, lightY);
+                drawBranch(layB.lctx, pad + width * 0.94, pad - 16, minDim * 0.22 * reach, Math.PI * 0.66, 12, 4, rngB, darkB, rimB, lightX, lightY);
+
+                // Layer C: Foreground dark rocky shoreline & dense lower undergrowth
+                const layC = makeLayerCanvas();
+                const rngC = makeRng(44119);
+                drawRockAndUndergrowth(layC.lctx, lw, lh, rngC, lightX, lightY);
+
+                layers = [
+                    { canvas: layA.c, depth: 0.45, swayAmp: 4.5, swaySpeed: 0.42, phase: 0.4, anchorX: pad, anchorY: pad },
+                    { canvas: layB.c, depth: 0.95, swayAmp: 7.5, swaySpeed: 0.56, phase: 2.1, anchorX: pad, anchorY: pad },
+                    { canvas: layC.c, depth: 1.25, swayAmp: 2.0, swaySpeed: 0.32, phase: 4.0, anchorX: pad, anchorY: pad },
+                ];
             };
 
-            buildScene();
-            window.addEventListener("resize", buildScene);
+            buildForestLayers();
+            let resizeTimer: number | undefined;
+            window.addEventListener("resize", () => {
+                window.clearTimeout(resizeTimer);
+                resizeTimer = window.setTimeout(buildForestLayers, 150);
+            });
 
-            let lastTime = 0;
-            const renderFlora = (now: number) => {
-                const dt = lastTime ? Math.min(0.05, (now - lastTime) * 0.001) : 0.016;
-                lastTime = now;
-                const t = getTimeSec();
-
+            const startT = performance.now();
+            const renderForest = (now: number) => {
+                const t = (now - startT) * 0.001;
                 ctx.clearRect(0, 0, width, height);
 
-                // Water ripple rings synced with WebGL ripples
-                drawWaterRippleRings(t);
+                const px = (pointer.x - 0.5) * -18;
+                const py = (0.5 - pointer.y) * -12;
 
-                // Lone crimson flower in lower-right
-                drawLoneRedFlower(t);
+                for (let i = 0; i < layers.length; i++) {
+                    const lay = layers[i];
+                    const windX = Math.sin(t * lay.swaySpeed + lay.phase) * lay.swayAmp;
+                    const windY = Math.cos(t * lay.swaySpeed * 0.72 + lay.phase) * lay.swayAmp * 0.42;
+                    // Gently recede foliage opacity slightly on deep scroll so content edges stay roomy
+                    const scrollFade = i === 2 ? Math.max(0.55, 1 - smoothScroll * 0.45) : Math.max(0.68, 1 - smoothScroll * 0.28);
 
-                // Floating luminous forest motes / fireflies
-                const px = (pointer.x - 0.5) * 24;
-                const py = (0.5 - pointer.y) * 18;
-                for (const m of motes) {
-                    m.x += (m.vx + Math.sin(t * 0.7 + m.phase) * 5) * dt;
-                    m.y += m.vy * dt;
-
-                    if (m.x < -16) m.x = width + 16;
-                    if (m.x > width + 16) m.x = -16;
-                    if (m.y < -16) m.y = height + 16;
-                    if (m.y > height + 16) m.y = -16;
-
-                    const twinkle = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * m.speed + m.phase));
-                    const drawX = m.x + px * (m.r * 0.35);
-                    const drawY = m.y + py * (m.r * 0.35);
-
-                    const glowR = m.r * 5.2;
-                    const grad = ctx.createRadialGradient(drawX, drawY, 0, drawX, drawY, glowR);
-                    if (m.hue === "crimson") {
-                        grad.addColorStop(0, `rgba(245, 75, 65, ${(0.75 * twinkle).toFixed(3)})`);
-                        grad.addColorStop(1, "rgba(220, 32, 24, 0)");
-                    } else if (m.hue === "white") {
-                        grad.addColorStop(0, `rgba(245, 255, 253, ${(0.72 * twinkle).toFixed(3)})`);
-                        grad.addColorStop(1, "rgba(160, 242, 234, 0)");
-                    } else {
-                        grad.addColorStop(0, `rgba(148, 245, 235, ${(0.62 * twinkle).toFixed(3)})`);
-                        grad.addColorStop(1, "rgba(64, 196, 186, 0)");
-                    }
-
-                    ctx.fillStyle = grad;
-                    ctx.beginPath();
-                    ctx.arc(drawX, drawY, glowR, 0, Math.PI * 2);
-                    ctx.fill();
+                    ctx.save();
+                    ctx.globalAlpha = scrollFade;
+                    ctx.drawImage(
+                        lay.canvas,
+                        -lay.anchorX + windX + px * lay.depth,
+                        -lay.anchorY + windY + py * lay.depth,
+                        width + lay.anchorX * 2,
+                        height + lay.anchorY * 2
+                    );
+                    ctx.restore();
                 }
 
-                floraAnimId = requestAnimationFrame(renderFlora);
+                // Subtle lone crimson flower on the lower-right bank
+                drawSubtleRedFlower(t);
+
+                forestAnimId = requestAnimationFrame(renderForest);
             };
 
-            floraAnimId = requestAnimationFrame(renderFlora);
+            forestAnimId = requestAnimationFrame(renderForest);
         }
     }
 
     window.addEventListener("beforeunload", () => {
         cancelAnimationFrame(glAnimId);
-        cancelAnimationFrame(floraAnimId);
+        cancelAnimationFrame(forestAnimId);
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerdown", onPointerDown);
         window.removeEventListener("scroll", onScroll);
