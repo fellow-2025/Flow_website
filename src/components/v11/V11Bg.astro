@@ -1,0 +1,626 @@
+<canvas id="v11-water-bg" aria-hidden="true"></canvas>
+<canvas id="v11-flora-bg" aria-hidden="true"></canvas>
+
+<style>
+    #v11-water-bg,
+    #v11-flora-bg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        z-index: 0;
+        pointer-events: none;
+    }
+
+    #v11-water-bg {
+        background: radial-gradient(ellipse at 48% 36%, #134a4d 0%, #072226 42%, #031012 100%);
+    }
+</style>
+
+<script>
+    const glCanvas = document.getElementById("v11-water-bg") as HTMLCanvasElement | null;
+    const floraCanvas = document.getElementById("v11-flora-bg") as HTMLCanvasElement | null;
+
+    const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+    let scrollRatio = 0;
+    let smoothScroll = 0;
+
+    interface Ripple {
+        x: number; // normalized 0..1 (left..right)
+        y: number; // normalized 0..1 (bottom..top, WebGL convention)
+        t: number; // start time in seconds
+        strength: number;
+    }
+
+    const MAX_RIPPLES = 5;
+    const ripples: Ripple[] = Array.from({ length: MAX_RIPPLES }, () => ({
+        x: 0.5,
+        y: 0.25,
+        t: -100,
+        strength: 0,
+    }));
+    let rippleCursor = 0;
+    let lastMoveRippleTime = 0;
+    let startPerfTime = performance.now();
+
+    const getTimeSec = () => (performance.now() - startPerfTime) * 0.001;
+
+    const spawnRipple = (nx: number, nyWebGL: number, strength: number) => {
+        const horizon = Math.min(0.68, 0.47 + smoothScroll * 0.16);
+        if (nyWebGL > horizon + 0.03) return;
+        ripples[rippleCursor] = {
+            x: nx,
+            y: Math.min(nyWebGL, horizon - 0.01),
+            t: getTimeSec(),
+            strength,
+        };
+        rippleCursor = (rippleCursor + 1) % MAX_RIPPLES;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+        const nx = e.clientX / Math.max(window.innerWidth, 1);
+        const ny = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
+        pointer.tx = nx;
+        pointer.ty = ny;
+
+        const now = getTimeSec();
+        if (now - lastMoveRippleTime > 0.42) {
+            spawnRipple(nx, ny, 0.48);
+            lastMoveRippleTime = now;
+        }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+        const nx = e.clientX / Math.max(window.innerWidth, 1);
+        const ny = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
+        spawnRipple(nx, ny, 1.0);
+    };
+
+    const onScroll = () => {
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        scrollRatio = window.scrollY / maxScroll;
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+
+    // ------------------------------------------------------------
+    // Layer 1: WebGL Nocturnal Forest Mist, Light Shaft & Shimmering Water Reflection
+    // ------------------------------------------------------------
+    let glAnimId = 0;
+
+    if (glCanvas) {
+        const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" });
+        if (gl) {
+            const vsSource = `
+                attribute vec2 a_pos;
+                void main() {
+                    gl_Position = vec4(a_pos, 0.0, 1.0);
+                }
+            `;
+
+            const fsSource = `
+                precision mediump float;
+                uniform vec2 u_res;
+                uniform float u_time;
+                uniform vec2 u_mouse;
+                uniform float u_scroll;
+                uniform vec4 u_ripples[5];
+
+                float hash(vec2 p) {
+                    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                }
+
+                float noise(vec2 p) {
+                    vec2 i = floor(p);
+                    vec2 f = fract(p);
+                    vec2 u = f * f * (3.0 - 2.0 * f);
+                    return mix(
+                        mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+                        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+                        u.y
+                    );
+                }
+
+                float fbm(vec2 p) {
+                    float v = 0.0;
+                    float a = 0.5;
+                    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+                    for (int i = 0; i < 4; i++) {
+                        v += a * noise(p);
+                        p = rot * p * 2.04 + vec2(1.7, 9.2);
+                        a *= 0.5;
+                    }
+                    return v;
+                }
+
+                // Evaluate the nocturnal teal forest canopy & volumetric light beam
+                vec3 sampleSky(vec2 uv, float aspect, float t, vec2 mOff) {
+                    vec3 deepVoid  = vec3(0.012, 0.045, 0.052);
+                    vec3 darkTeal  = vec3(0.028, 0.135, 0.148);
+                    vec3 midTeal   = vec3(0.065, 0.285, 0.295);
+                    vec3 cyanMist  = vec3(0.320, 0.720, 0.690);
+                    vec3 pureGlow  = vec3(0.920, 0.990, 0.985);
+
+                    // Vertical teal gradient
+                    vec3 col = mix(darkTeal, deepVoid, smoothstep(0.35, 1.02, uv.y));
+
+                    // Volumetric light shaft descending from upper center-left (like the flyer)
+                    float beamX = 0.45 + mOff.x * 0.12 + (uv.y - 0.5) * 0.12;
+                    float beamDist = abs(uv.x - beamX);
+                    float beamProfile = exp(-beamDist * beamDist * 14.0);
+
+                    float rays = fbm(vec2(uv.x * 5.2 + t * 0.06, uv.y * 1.6 - t * 0.08));
+                    float rayMask = smoothstep(0.28, 0.82, rays) * beamProfile;
+                    col += midTeal * beamProfile * 0.62;
+                    col += cyanMist * rayMask * 0.34;
+
+                    // Drifting forest mist bands
+                    float mist1 = fbm(vec2(uv.x * 2.4 * aspect + t * 0.05, uv.y * 2.6 - t * 0.03));
+                    float mist2 = fbm(vec2(uv.x * 4.2 * aspect - t * 0.07, uv.y * 3.8 + 4.1));
+                    float mist = mist1 * 0.65 + mist2 * 0.35;
+                    col = mix(col, midTeal * 1.15, smoothstep(0.42, 0.85, mist) * 0.36);
+
+                    // Central glowing aura behind the illuminated FLOW logo near the waterline
+                    vec2 glowCenter = vec2(0.49 + mOff.x * 0.04, 0.56);
+                    vec2 gd = (uv - glowCenter) * vec2(aspect * 0.75, 1.45);
+                    float glowCore = exp(-dot(gd, gd) * 11.0);
+                    float glowHalo = exp(-dot(gd, gd) * 2.6);
+                    // Fade halo gently as user scrolls down so text stays crisp
+                    float heroFade = 1.0 - smoothstep(0.05, 0.55, u_scroll) * 0.58;
+                    col += cyanMist * glowHalo * 0.38 * heroFade;
+                    col += pureGlow * glowCore * 0.42 * heroFade;
+
+                    // Organic dark foliage silhouettes framing left, right, and upper edges
+                    float edgeL = smoothstep(0.34, 0.0, uv.x + (fbm(vec2(uv.y * 5.0, 1.3 + t * 0.03)) - 0.5) * 0.24);
+                    float edgeR = smoothstep(0.66, 1.0, uv.x + (fbm(vec2(uv.y * 4.8, 7.2 - t * 0.03)) - 0.5) * 0.24);
+                    float canopyTop = smoothstep(0.68, 1.04, uv.y + (fbm(vec2(uv.x * 5.5 * aspect, 3.1 + t * 0.02)) - 0.5) * 0.25);
+
+                    // Subtle overhanging branch silhouettes in upper left/right
+                    float leaves = fbm(vec2(uv.x * 11.0 * aspect, uv.y * 11.0 + sin(t * 0.25 + uv.x * 3.0) * 0.08));
+                    float foliageMask = clamp(max(max(edgeL, edgeR), canopyTop * 0.85), 0.0, 1.0);
+                    foliageMask *= smoothstep(0.32, 0.62, leaves + foliageMask * 0.35);
+
+                    // Very subtle rim-light on leaves facing the central glow
+                    float rim = foliageMask * (1.0 - foliageMask) * 4.0 * (glowHalo * 0.7 + beamProfile * 0.4);
+                    col = mix(col, deepVoid * 0.65, foliageMask * 0.88);
+                    col += cyanMist * rim * 0.25;
+
+                    return col;
+                }
+
+                // Height field of water ripples for normal calculation
+                float waterHeight(vec2 uv, float depth, float aspect, float t) {
+                    // Perspective-stretched coordinates so ripples compress near horizon
+                    float invD = 1.0 / (depth + 0.055);
+                    vec2 wp = vec2((uv.x - 0.5) * aspect * invD * 0.42, invD * 0.55);
+
+                    float w = 0.0;
+                    w += sin(wp.y * 7.5 - t * 1.45 + fbm(wp * 0.9 + vec2(t * 0.12, 0.0)) * 3.2) * 0.36;
+                    w += fbm(vec2(wp.x * 1.8 + t * 0.16, wp.y * 3.6 - t * 0.42)) * 0.52;
+                    w += noise(vec2(wp.x * 4.5 - t * 0.25, wp.y * 9.5 - t * 0.85)) * 0.22;
+
+                    // Interactive expanding ripples from pointer moves & clicks
+                    for (int i = 0; i < 5; i++) {
+                        vec4 rip = u_ripples[i];
+                        float age = t - rip.z;
+                        if (age > 0.0 && age < 4.5 && rip.w > 0.01) {
+                            vec2 rd = uv - rip.xy;
+                            rd.x *= aspect;
+                            // Perspective foreshortening for elliptical water ripples
+                            rd.y *= 2.4;
+                            float dist = length(rd);
+                            float radius = age * 0.24;
+                            float env = exp(-abs(dist - radius) * 24.0) * exp(-age * 0.95) * rip.w;
+                            w += sin((dist - radius) * 52.0) * env * 0.72;
+                        }
+                    }
+                    return w;
+                }
+
+                void main() {
+                    vec2 uv = gl_FragCoord.xy / u_res.xy;
+                    float aspect = u_res.x / max(u_res.y, 1.0);
+                    float t = u_time;
+                    vec2 mOff = (u_mouse - 0.5);
+
+                    // Waterline gently rises as user scrolls down into the reflection
+                    float horizon = min(0.68, 0.47 + u_scroll * 0.16);
+
+                    if (uv.y >= horizon) {
+                        vec3 skyCol = sampleSky(uv, aspect, t, mOff);
+
+                        // Soft atmospheric mist right along the waterline
+                        float lineMist = exp(-pow((uv.y - horizon) * 14.0, 2.0));
+                        skyCol += vec3(0.24, 0.58, 0.56) * lineMist * 0.16;
+
+                        // Subtle vignette
+                        float vig = smoothstep(1.35, 0.35, length((uv - 0.5) * vec2(aspect * 0.75, 1.0)));
+                        skyCol *= mix(0.62, 1.0, vig);
+
+                        gl_FragColor = vec4(clamp(skyCol, 0.0, 1.0), 1.0);
+                        return;
+                    }
+
+                    // --- Water surface below the horizon ---
+                    float depth = horizon - uv.y;
+
+                    // Finite-difference normal of the water surface
+                    float eps = 0.0028;
+                    float hC = waterHeight(uv, depth, aspect, t);
+                    float hX = waterHeight(uv + vec2(eps, 0.0), depth, aspect, t);
+                    float hY = waterHeight(uv + vec2(0.0, eps), max(0.0005, depth - eps), aspect, t);
+                    vec2 norm = vec2(hX - hC, hY - hC) / eps;
+
+                    // Distort reflected UV using water normal (stronger shimmer closer to viewer)
+                    float distortScale = mix(0.0055, 0.017, smoothstep(0.0, 0.45, depth));
+                    vec2 reflUV = vec2(
+                        clamp(uv.x + norm.x * distortScale * 0.85, 0.01, 0.99),
+                        clamp(horizon + depth * 0.92 + norm.y * distortScale * 1.45, horizon + 0.002, 0.99)
+                    );
+
+                    vec3 reflCol = sampleSky(reflUV, aspect, t, mOff);
+
+                    // Crisp silver-white shimmer column echoing the flyer's luminous water reflection
+                    float colCenter = 0.49 + mOff.x * 0.04 + sin(depth * 11.0 + t * 0.6) * 0.015;
+                    float colSpread = mix(0.16, 0.27, smoothstep(0.0, 0.45, depth));
+                    float inColumn = exp(-pow((uv.x - colCenter) / colSpread, 2.0));
+
+                    // Broken horizontal light ribbons on dark water (signature texture of the flyer)
+                    float ribbonField = norm.y * 0.42 + hC * 0.55;
+                    float brightRibbon = smoothstep(0.46, 0.76, ribbonField) * inColumn;
+                    float fineSparkle  = smoothstep(0.72, 0.92, ribbonField) * inColumn;
+
+                    float scrollDim = 1.0 - smoothstep(0.08, 0.65, u_scroll) * 0.52;
+
+                    // Deep dark-teal water absorption base
+                    vec3 waterDeep = vec3(0.010, 0.036, 0.044);
+                    float fresnel = mix(0.48, 0.82, smoothstep(0.0, 0.35, depth));
+                    vec3 waterCol = mix(waterDeep, reflCol * 0.92, fresnel);
+
+                    // Add luminous pale-mint & pure-white specular ripples
+                    vec3 mintWaterLight = vec3(0.76, 0.93, 0.91);
+                    vec3 pureSparkle    = vec3(0.97, 1.00, 0.99);
+                    waterCol += mintWaterLight * brightRibbon * 0.36 * scrollDim;
+                    waterCol += pureSparkle * fineSparkle * 0.32 * scrollDim;
+
+                    // Subtle crimson glimmer in the lower-right reflection (echoing the red flower)
+                    vec2 flowerPos = vec2(0.72, max(0.06, 0.16 - u_scroll * 0.06));
+                    vec2 fd = (uv - flowerPos) * vec2(aspect * 2.2, 4.5);
+                    float flowerGlow = exp(-dot(fd, fd) * 2.8) * smoothstep(0.25, 0.75, ribbonField);
+                    waterCol += vec3(0.78, 0.08, 0.07) * flowerGlow * 0.45 * scrollDim;
+
+                    // Soft misty seam right at the waterline
+                    float seam = exp(-pow(depth * 24.0, 2.0));
+                    waterCol = mix(waterCol, vec3(0.14, 0.38, 0.38), seam * 0.25);
+
+                    // Dark rocky bank framing bottom-left & bottom-right corners
+                    float rockL = smoothstep(0.28, -0.02, uv.x + uv.y * 0.55 + (fbm(uv * 9.0) - 0.5) * 0.12);
+                    float rockR = smoothstep(0.74, 1.04, uv.x - uv.y * 0.45 + (fbm(uv * 8.5 + 4.2) - 0.5) * 0.12);
+                    float rocks = clamp(max(rockL, rockR), 0.0, 1.0);
+                    waterCol = mix(waterCol, vec3(0.008, 0.022, 0.026), rocks * 0.85);
+
+                    // Overall gentle darkening when scrolled into content for effortless reading
+                    waterCol *= mix(1.0, 0.78, smoothstep(0.1, 0.55, u_scroll));
+
+                    gl_FragColor = vec4(clamp(waterCol, 0.0, 1.0), 1.0);
+                }
+            `;
+
+            const compile = (type: number, src: string) => {
+                const shader = gl.createShader(type);
+                if (!shader) return null;
+                gl.shaderSource(shader, src);
+                gl.compileShader(shader);
+                if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    gl.deleteShader(shader);
+                    return null;
+                }
+                return shader;
+            };
+
+            const vs = compile(gl.VERTEX_SHADER, vsSource);
+            const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+            if (vs && fs) {
+                const prog = gl.createProgram();
+                if (prog) {
+                    gl.attachShader(prog, vs);
+                    gl.attachShader(prog, fs);
+                    gl.linkProgram(prog);
+                    if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+                        gl.useProgram(prog);
+
+                        const buf = gl.createBuffer();
+                        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                        gl.bufferData(
+                            gl.ARRAY_BUFFER,
+                            new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+                            gl.STATIC_DRAW
+                        );
+
+                        const aPos = gl.getAttribLocation(prog, "a_pos");
+                        gl.enableVertexAttribArray(aPos);
+                        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+                        const uRes = gl.getUniformLocation(prog, "u_res");
+                        const uTime = gl.getUniformLocation(prog, "u_time");
+                        const uMouse = gl.getUniformLocation(prog, "u_mouse");
+                        const uScroll = gl.getUniformLocation(prog, "u_scroll");
+                        const uRipples = gl.getUniformLocation(prog, "u_ripples");
+                        const rippleArray = new Float32Array(MAX_RIPPLES * 4);
+
+                        const resizeGL = () => {
+                            const scale = Math.min(window.devicePixelRatio || 1, 1.35) * 0.72;
+                            const w = Math.max(1, Math.floor(window.innerWidth * scale));
+                            const h = Math.max(1, Math.floor(window.innerHeight * scale));
+                            glCanvas.width = w;
+                            glCanvas.height = h;
+                            gl.viewport(0, 0, w, h);
+                        };
+
+                        resizeGL();
+                        window.addEventListener("resize", resizeGL);
+
+                        const renderGL = () => {
+                            const t = getTimeSec();
+                            pointer.x += (pointer.tx - pointer.x) * 0.04;
+                            pointer.y += (pointer.ty - pointer.y) * 0.04;
+                            smoothScroll += (scrollRatio - smoothScroll) * 0.05;
+
+                            for (let i = 0; i < MAX_RIPPLES; i++) {
+                                rippleArray[i * 4 + 0] = ripples[i].x;
+                                rippleArray[i * 4 + 1] = ripples[i].y;
+                                rippleArray[i * 4 + 2] = ripples[i].t;
+                                rippleArray[i * 4 + 3] = ripples[i].strength;
+                            }
+
+                            gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
+                            gl.uniform1f(uTime, t);
+                            gl.uniform2f(uMouse, pointer.x, pointer.y);
+                            gl.uniform1f(uScroll, smoothScroll);
+                            gl.uniform4fv(uRipples, rippleArray);
+                            gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+                            glAnimId = requestAnimationFrame(renderGL);
+                        };
+
+                        glAnimId = requestAnimationFrame(renderGL);
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------
+    // Layer 2: 2D Canvas Forest Fireflies, Water Ripple Rings & The Lone Red Flower
+    // ------------------------------------------------------------
+    let floraAnimId = 0;
+
+    if (floraCanvas) {
+        const ctx = floraCanvas.getContext("2d");
+        if (ctx) {
+            let width = 0;
+            let height = 0;
+            let dpr = 1;
+
+            interface Mote {
+                x: number;
+                y: number;
+                vx: number;
+                vy: number;
+                r: number;
+                phase: number;
+                speed: number;
+                hue: "mint" | "white" | "crimson";
+            }
+
+            let motes: Mote[] = [];
+
+            const buildScene = () => {
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+                width = window.innerWidth;
+                height = window.innerHeight;
+                floraCanvas.width = Math.floor(width * dpr);
+                floraCanvas.height = Math.floor(height * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                const count = width < 640 ? 28 : 48;
+                motes = [];
+                for (let i = 0; i < count; i++) {
+                    const rand = (i * 0.6180339887) % 1;
+                    motes.push({
+                        x: ((i * 0.31 + 0.09) % 1) * width,
+                        y: ((i * 0.43 + 0.05) % 1) * height,
+                        vx: (i % 2 === 0 ? 1 : -1) * (4 + (i % 5) * 2.2),
+                        vy: -(5 + (i % 4) * 2.5),
+                        r: 1.1 + (i % 4) * 0.75,
+                        phase: i * 1.37,
+                        speed: 1.0 + rand * 1.4,
+                        hue: i % 17 === 0 ? "crimson" : i % 3 === 0 ? "white" : "mint",
+                    });
+                }
+            };
+
+            const drawLoneRedFlower = (t: number) => {
+                // Positioned in the lower-right waterside, echoing the lone poppy on the flyer
+                const scrollFade = Math.max(0.18, 1 - smoothScroll * 0.75);
+                const sway = Math.sin(t * 1.25) * 0.07 + (pointer.x - 0.5) * 0.06;
+                const fx = width * (width < 640 ? 0.76 : 0.72) + (pointer.x - 0.5) * 14;
+                const fy = height * (0.83 + smoothScroll * 0.06);
+                const scale = Math.max(0.75, Math.min(1.15, Math.min(width, height) / 760));
+
+                ctx.save();
+                ctx.globalAlpha = 0.92 * scrollFade;
+
+                // Subtle crimson water reflection ripples directly beneath the flower
+                for (let i = 0; i < 6; i++) {
+                    const ry = fy + (16 + i * 7.5) * scale;
+                    const waveShift = Math.sin(t * 2.4 + i * 1.3) * (5 + i * 1.6);
+                    const rw = (22 - i * 2.4) * scale;
+                    const rh = 2.2 * scale;
+                    ctx.fillStyle = `rgba(210, 28, 22, ${(0.24 - i * 0.032).toFixed(3)})`;
+                    ctx.beginPath();
+                    ctx.ellipse(fx + waveShift, ry, Math.max(3, rw), rh, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Stem emerging from dark bank
+                ctx.translate(fx, fy);
+                ctx.rotate(sway);
+                ctx.scale(scale, scale);
+
+                ctx.strokeStyle = "rgba(18, 46, 36, 0.88)";
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                ctx.moveTo(4, 28);
+                ctx.quadraticCurveTo(9, 12, 0, 0);
+                ctx.stroke();
+
+                // Soft crimson glow behind the blossom
+                const halo = ctx.createRadialGradient(0, -4, 2, 0, -4, 34);
+                halo.addColorStop(0, "rgba(225, 32, 24, 0.34)");
+                halo.addColorStop(1, "rgba(225, 32, 24, 0)");
+                ctx.fillStyle = halo;
+                ctx.beginPath();
+                ctx.arc(0, -4, 34, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Layered poppy-like crimson petals
+                const drawPetal = (
+                    cx: number,
+                    cy: number,
+                    rx: number,
+                    ry: number,
+                    rot: number,
+                    c0: string,
+                    c1: string
+                ) => {
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.rotate(rot);
+                    const grad = ctx.createRadialGradient(-rx * 0.2, -ry * 0.2, 1, 0, 0, Math.max(rx, ry));
+                    grad.addColorStop(0, c0);
+                    grad.addColorStop(1, c1);
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                };
+
+                // Back petals (deep shadow crimson)
+                drawPetal(-9, -7, 11, 8.5, -0.55, "#b31712", "#590807");
+                drawPetal(9, -6, 12, 8.5, 0.48, "#c71c15", "#660a08");
+                // Main glowing petals
+                drawPetal(-5, 0, 12.5, 9, -0.22, "#e82c20", "#8a0e0a");
+                drawPetal(6, 1, 11.5, 8.2, 0.3, "#de241a", "#780c09");
+                drawPetal(0, -10, 9.5, 7.5, 0.08, "#f03a2a", "#9c120d");
+
+                // Dark velvety flower center
+                ctx.fillStyle = "#1d0606";
+                ctx.beginPath();
+                ctx.ellipse(0, -3, 4.2, 3.2, -0.1, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            };
+
+            const drawWaterRippleRings = (t: number) => {
+                for (let i = 0; i < MAX_RIPPLES; i++) {
+                    const r = ripples[i];
+                    const age = t - r.t;
+                    if (age <= 0 || age >= 3.6 || r.strength <= 0.01) continue;
+
+                    const sx = r.x * width;
+                    const sy = (1.0 - r.y) * height;
+                    const progress = age / 3.6;
+                    const rx = (18 + progress * Math.min(width, height) * 0.34) * (0.7 + r.strength * 0.35);
+                    const ry = rx * 0.36;
+                    const alpha = Math.pow(1 - progress, 2) * 0.34 * r.strength;
+
+                    ctx.save();
+                    ctx.strokeStyle = `rgba(195, 248, 242, ${alpha.toFixed(3)})`;
+                    ctx.lineWidth = 1.2;
+                    ctx.beginPath();
+                    ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    if (progress > 0.08) {
+                        ctx.strokeStyle = `rgba(126, 232, 223, ${(alpha * 0.55).toFixed(3)})`;
+                        ctx.beginPath();
+                        ctx.ellipse(sx, sy, rx * 0.65, ry * 0.65, 0, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                }
+            };
+
+            buildScene();
+            window.addEventListener("resize", buildScene);
+
+            let lastTime = 0;
+            const renderFlora = (now: number) => {
+                const dt = lastTime ? Math.min(0.05, (now - lastTime) * 0.001) : 0.016;
+                lastTime = now;
+                const t = getTimeSec();
+
+                ctx.clearRect(0, 0, width, height);
+
+                // Water ripple rings synced with WebGL ripples
+                drawWaterRippleRings(t);
+
+                // Lone crimson flower in lower-right
+                drawLoneRedFlower(t);
+
+                // Floating luminous forest motes / fireflies
+                const px = (pointer.x - 0.5) * 24;
+                const py = (0.5 - pointer.y) * 18;
+                for (const m of motes) {
+                    m.x += (m.vx + Math.sin(t * 0.7 + m.phase) * 5) * dt;
+                    m.y += m.vy * dt;
+
+                    if (m.x < -16) m.x = width + 16;
+                    if (m.x > width + 16) m.x = -16;
+                    if (m.y < -16) m.y = height + 16;
+                    if (m.y > height + 16) m.y = -16;
+
+                    const twinkle = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * m.speed + m.phase));
+                    const drawX = m.x + px * (m.r * 0.35);
+                    const drawY = m.y + py * (m.r * 0.35);
+
+                    const glowR = m.r * 5.2;
+                    const grad = ctx.createRadialGradient(drawX, drawY, 0, drawX, drawY, glowR);
+                    if (m.hue === "crimson") {
+                        grad.addColorStop(0, `rgba(245, 75, 65, ${(0.75 * twinkle).toFixed(3)})`);
+                        grad.addColorStop(1, "rgba(220, 32, 24, 0)");
+                    } else if (m.hue === "white") {
+                        grad.addColorStop(0, `rgba(245, 255, 253, ${(0.72 * twinkle).toFixed(3)})`);
+                        grad.addColorStop(1, "rgba(160, 242, 234, 0)");
+                    } else {
+                        grad.addColorStop(0, `rgba(148, 245, 235, ${(0.62 * twinkle).toFixed(3)})`);
+                        grad.addColorStop(1, "rgba(64, 196, 186, 0)");
+                    }
+
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.arc(drawX, drawY, glowR, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                floraAnimId = requestAnimationFrame(renderFlora);
+            };
+
+            floraAnimId = requestAnimationFrame(renderFlora);
+        }
+    }
+
+    window.addEventListener("beforeunload", () => {
+        cancelAnimationFrame(glAnimId);
+        cancelAnimationFrame(floraAnimId);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("scroll", onScroll);
+    });
+</script>
