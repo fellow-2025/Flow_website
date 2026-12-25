@@ -267,7 +267,7 @@
                     vec3 paneTint = stainedTint(pieceId);
                     col = mix(col, paneTint, (0.06 + glassStrength * 0.22));
 
-                    // Layered stained-glass borders: crisp rounded seams softening as they dissolve into water
+                    // Layered stained-glass borders: subtle when crisp, more visible as pieces melt into water
                     float wMacro = mix(0.034, 0.13, melt);
                     float wMid   = mix(0.026, 0.11, melt);
                     float wFine  = mix(0.022, 0.095, melt);
@@ -283,7 +283,7 @@
                         iridescence(pieceId * 2.1 + u_time * 0.12),
                         0.32 + melt * 0.36
                     );
-                    float edgeAlpha = combinedEdge * mix(0.68, 0.16, melt);
+                    float edgeAlpha = combinedEdge * mix(0.18, 0.68, melt);
                     col = mix(col, seamColor, clamp(edgeAlpha, 0.0, 0.78));
 
                     // Delicate inner glass light reflection per facet
