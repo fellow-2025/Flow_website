@@ -1,0 +1,283 @@
+---
+import { getDay, getMonth, getDate, getYear } from "date-fns";
+import { google, type CalendarEvent } from "calendar-link";
+import { Icon } from "astro-icon/components";
+import { type simplePalette, defaultPalette } from "../../types";
+
+type Time = {
+    hr: number;
+    mn: number;
+};
+
+interface Props {
+    nVol: number;
+    date: Date;
+    openTime?: Time;
+    timeFrom: Time;
+    timeTo: Time;
+    place0: string;
+    place1: string;
+    placeAddr?: string;
+    hashtag: string;
+    heldBy: string;
+    colors?: simplePalette;
+}
+
+const {
+    nVol,
+    date,
+    openTime,
+    timeFrom,
+    timeTo,
+    place0,
+    place1,
+    placeAddr,
+    hashtag,
+    heldBy,
+    colors,
+} = Astro.props;
+
+const dayOfWeek = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const dayStr = dayOfWeek[getDay(date)];
+
+const start = structuredClone(date).setHours(timeFrom.hr, timeFrom.mn);
+const end = structuredClone(date).setHours(timeTo.hr, timeTo.mn);
+const calendarEvent: CalendarEvent = {
+    title: `Flow vol.${nVol}`,
+    description: `オーディオビジュアルイベント『Flow』の第${nVol}回。\nhttps://flow-fellow.net/events/vol${nVol}/`,
+    start,
+    end,
+    location: placeAddr ? `${place0}, ${place1}, ${placeAddr}` : `${place0}, ${place1}`,
+};
+const gCalLink = google(calendarEvent);
+
+const formatTime = (t: Time) => `${t.hr}:${String(t.mn).padStart(2, "0")}`;
+const timeText = `${formatTime(timeFrom)} ~ ${formatTime(timeTo)}`;
+const openText = openTime ? `Open ${formatTime(openTime)} / Start ${formatTime(timeFrom)}` : null;
+---
+
+<!-- Hidden SVG filter for gentle liquid-water reflection distortion -->
+<svg class="v11-svg-defs" width="0" height="0" aria-hidden="true">
+    <defs>
+        <filter id="v11-water-ripple" x="-10%" y="-10%" width="120%" height="130%">
+            <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.014 0.11"
+                numOctaves="2"
+                seed="7"
+                result="noise"
+            >
+                <animate
+                    attributeName="baseFrequency"
+                    dur="9s"
+                    values="0.014 0.10;0.019 0.14;0.014 0.10"
+                    repeatCount="indefinite"
+                />
+            </feTurbulence>
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="11" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+    </defs>
+</svg>
+
+<div class="wrapper w-full h-full min-h-screen text-color flex justify-between items-center flex-col">
+    <p class="font-nijimi py-3 tracking-wider text-sm sm:text-base opacity-90">
+        オーディオビジュアルイベント / フロウ vol.{nVol}
+    </p>
+
+    <div class="info font-shan w-11/12 sm:w-4/5 md:w-1/2 lg:w-2/5 max-w-xl pt-12 pb-6">
+        <div class="title-stage mb-10">
+            <div class="title-block">
+                <h1 class="font-nijimi">
+                    <div class="variable-color-logo glow-logo" role="img" aria-label={`FLOW vol.${nVol} ロゴ`}></div>
+                </h1>
+                <p class="vol-badge">VOL.{nVol}</p>
+            </div>
+
+            <!-- Shimmering water reflection of the glowing FLOW VOL.11 logo -->
+            <div class="title-reflection" aria-hidden="true">
+                <div class="variable-color-logo reflection-logo"></div>
+                <p class="vol-badge reflection-vol">VOL.{nVol}</p>
+            </div>
+        </div>
+
+        <ul class="date-list">
+            <li>
+                <span class="year-label">{getYear(date)}</span>
+                {getMonth(date) + 1}/{getDate(date)}. {dayStr}
+            </li>
+            <li>
+                {timeText}
+                {openText && <span class="open-note">({openText})</span>}
+            </li>
+        </ul>
+
+        <ul>
+            <li><small>at</small> {place0}</li>
+            <li>
+                on {place1}<br />
+                {hashtag}
+            </li>
+        </ul>
+
+        <div class="calendar flex justify-end mt-4">
+            <a
+                href={gCalLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 p-2 px-3.5 rounded-md transition-all calendar-button-color hover:bg-teal-200/20"
+            >
+                <Icon class="inline-block w-5 h-auto" name="material-symbols-light:calendar-add-on-outline" />
+                <span>Add to Google Calendar</span>
+            </a>
+        </div>
+    </div>
+
+    <div class="w-full flex flex-col sm:flex-row justify-around items-center gap-4 px-5 font-nijimi pb-4">
+        <p class="tracking-wide">入場無料・予約不要・入退場自由</p>
+
+        <div class="flex gap-3 items-center">
+            <p class="font-nijimi opacity-90">Produced by</p>
+            <div class="variable-color-fellow-logo" role="img" aria-label={`${heldBy}のロゴ`}></div>
+        </div>
+    </div>
+</div>
+
+<style define:vars={colors ? colors : defaultPalette}>
+    .v11-svg-defs {
+        position: absolute;
+        width: 0;
+        height: 0;
+        overflow: hidden;
+        pointer-events: none;
+    }
+
+    .title-stage {
+        position: relative;
+    }
+
+    .title-block {
+        position: relative;
+        z-index: 2;
+    }
+
+    .variable-color-logo {
+        width: 100%;
+        aspect-ratio: 250 / 145;
+        mask: url("/images/Flow_Logo_Large.webp") center no-repeat;
+        mask-size: contain;
+        background-color: #ffffff;
+    }
+
+    .glow-logo {
+        filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.92))
+            drop-shadow(0 0 28px rgba(154, 246, 236, 0.62))
+            drop-shadow(0 0 56px rgba(62, 184, 178, 0.35));
+        animation: v11-glow-breathe 5.5s ease-in-out infinite;
+    }
+
+    .vol-badge {
+        text-align: end;
+        font-size: clamp(1.45rem, 3.1vw, 2.2rem);
+        font-weight: 800;
+        line-height: 1;
+        margin-top: -0.2rem;
+        letter-spacing: 0.1em;
+        color: #ffffff;
+        text-shadow:
+            0 0 10px rgba(255, 255, 255, 0.9),
+            0 0 24px rgba(154, 246, 236, 0.65);
+    }
+
+    .title-reflection {
+        position: relative;
+        z-index: 1;
+        margin-top: 0.25rem;
+        transform: scaleY(-0.56);
+        transform-origin: top center;
+        opacity: 0.42;
+        filter: url(#v11-water-ripple) blur(0.6px);
+        -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.35) 55%, rgba(0, 0, 0, 0) 100%);
+        mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.35) 55%, rgba(0, 0, 0, 0) 100%);
+        pointer-events: none;
+        user-select: none;
+        margin-bottom: -18%;
+    }
+
+    .reflection-logo {
+        background-color: #d9fbf6;
+    }
+
+    .reflection-vol {
+        color: #d9fbf6;
+        text-shadow: 0 0 12px rgba(154, 246, 236, 0.5);
+    }
+
+    @keyframes v11-glow-breathe {
+        0%,
+        100% {
+            filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.9))
+                drop-shadow(0 0 26px rgba(154, 246, 236, 0.58))
+                drop-shadow(0 0 52px rgba(62, 184, 178, 0.32));
+        }
+        50% {
+            filter: drop-shadow(0 0 14px rgba(255, 255, 255, 1))
+                drop-shadow(0 0 34px rgba(176, 252, 244, 0.78))
+                drop-shadow(0 0 68px rgba(72, 204, 196, 0.45));
+        }
+    }
+
+    .variable-color-fellow-logo {
+        height: 30px;
+        aspect-ratio: 591 / 240;
+        mask: url("/images/fellow_invert.webp") center no-repeat;
+        mask-size: contain;
+        background-color: var(--accent);
+        filter: drop-shadow(0 0 8px rgba(190, 250, 244, 0.4));
+    }
+
+    .text-color {
+        color: var(--txt);
+    }
+
+    .calendar-button-color {
+        color: var(--txt);
+        border: 1px dashed rgba(226, 247, 244, 0.55);
+        background-color: rgba(7, 30, 34, 0.48);
+        backdrop-filter: blur(8px);
+        font-size: 0.92rem;
+    }
+
+    .info ul {
+        text-align: end;
+        margin-top: 0.65rem;
+    }
+
+    .info ul li {
+        font-size: clamp(1.35rem, 3.4vw, 1.875rem);
+        line-height: 2.25rem;
+        text-shadow: 0 2px 14px rgba(2, 14, 16, 0.85);
+    }
+
+    .info ul li:first-child {
+        font-weight: bold;
+    }
+
+    .info ul li:last-child {
+        font-size: 1.125rem;
+        line-height: 1.75rem;
+    }
+
+    .year-label {
+        font-size: 0.62em;
+        font-weight: 500;
+        margin-right: 0.35rem;
+        opacity: 0.82;
+    }
+
+    .open-note {
+        display: inline-block;
+        margin-left: 0.4rem;
+        font-size: 0.84rem;
+        opacity: 0.82;
+    }
+</style>

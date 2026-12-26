@@ -1,0 +1,153 @@
+---
+import LayoutWithScrollBar from "../../layouts/LayoutWithScrollBar.astro";
+import Container from "../../layouts/Container.astro";
+import Footer from "../../layouts/Footer.astro";
+
+import V11Top from "../../components/v11/V11Top.astro";
+import V11Performers from "../../components/v11/V11Performers.astro";
+import V11Bg from "../../components/v11/V11Bg.astro";
+
+import ExternalLinks from "../../components/ExternalLinks.astro";
+import AboutFellow from "../../components/AboutFellow.astro";
+
+import { parse as dfParse, format as dfFormat } from "date-fns";
+import type { simplePalette } from "../../types";
+
+const vol = 11;
+const dateTime = dfParse("2026/06/23", "yyyy/MM/dd", new Date());
+
+const colors: simplePalette = {
+    bg: "#02090B",
+    txt: "#EDF8F6",
+    accent: "#FFFFFF",
+    scrollTrack: "#02090B",
+    scrollThumb: "#1E6B68",
+};
+---
+
+<LayoutWithScrollBar
+    title={`FLOW vol.${vol}`}
+    desc={`オーディオビジュアルイベントFLOWの第${vol}回。${dfFormat(dateTime, "yyyy年M月dd日")}に開催。`}
+    favicon="/favicon.ico"
+    colors={colors}
+>
+    <V11Bg />
+
+    <main id="v11-main">
+        <section id="top" class="overflow-hidden">
+            <V11Top
+                nVol={vol}
+                date={dateTime}
+                openTime={{ hr: 18, mn: 0 }}
+                timeFrom={{ hr: 18, mn: 15 }}
+                timeTo={{ hr: 20, mn: 20 }}
+                place0="TERRACE GATE"
+                place1="Ritsumeikan Univ. OIC"
+                placeAddr="2-150 Iwakuracho, Ibaraki, Osaka 567-8570"
+                hashtag="#flow_fellow"
+                heldBy="Fellow"
+                colors={colors}
+            />
+        </section>
+
+        <div id="content" class="mt-36">
+            <section id="performers" class="font-nijimi">
+                <Container>
+                    <h2>Flow vol.{vol} 出演者</h2>
+                    <div class="mx-3 sm:mx-5">
+                        <V11Performers />
+                    </div>
+                </Container>
+            </section>
+
+            <section id="flyer" class="font-nijimi mt-12">
+                <Container>
+                    <h2>Flyer</h2>
+                    <div class="mx-5 flex flex-col items-center gap-3">
+                        <img
+                            src="/images/v11/flyer.jpg"
+                            alt={`FLOW vol.${vol} フライヤー`}
+                            class="w-full max-w-lg rounded shadow-2xl ring-1 ring-teal-200/20"
+                            loading="lazy"
+                        />
+                        <p class="text-sm opacity-85">
+                            Flyer Design: Yunoki Mano (Instagram: <a
+                                href="https://www.instagram.com/mutousatoubitou/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="underline hover:opacity-75">@mutousatoubitou</a
+                            >)
+                        </p>
+                    </div>
+                </Container>
+            </section>
+
+            <section id="report" class="font-nijimi mt-12">
+                <Container>
+                    <h2>終了報告</h2>
+                    <div class="mx-5 flex justify-center">
+                        <div class="tweet-wrap">
+                            <blockquote class="twitter-tweet" data-theme="dark">
+                                <a href="https://twitter.com/flow_fellow/status/2073013625271554064">
+                                    https://x.com/flow_fellow/status/2073013625271554064
+                                </a>
+                            </blockquote>
+                        </div>
+                        <script is:inline async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>
+                    </div>
+                </Container>
+            </section>
+
+            <section id="externalLinks" class="font-nijimi mt-12">
+                <Container>
+                    <div class="mx-5">
+                        <ExternalLinks />
+                    </div>
+                </Container>
+            </section>
+
+            <section id="about" class="font-nijimi mt-12">
+                <Container>
+                    <h2>Fellowとは</h2>
+                    <div class="mx-5">
+                        <AboutFellow />
+                    </div>
+                </Container>
+            </section>
+
+            <Footer year={2026} presentedBy="Fellow" />
+        </div>
+    </main>
+</LayoutWithScrollBar>
+
+<style define:vars={colors}>
+    :global(body) {
+        position: relative;
+        background-color: var(--bg);
+    }
+
+    #v11-main {
+        position: relative;
+        z-index: 1;
+        background-color: transparent;
+    }
+
+    main {
+        color: var(--txt);
+        text-shadow: 0 2px 12px rgba(2, 14, 16, 0.72);
+    }
+
+    h2 {
+        font-size: 1.8rem;
+        margin: 15px 0;
+        border-bottom: 1px dashed rgba(180, 240, 234, 0.35);
+        padding-bottom: 10px;
+    }
+
+    .tweet-wrap {
+        width: 100%;
+        max-width: 500px;
+        display: flex;
+        justify-content: center;
+    }
+</style>

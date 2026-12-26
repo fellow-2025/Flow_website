@@ -1,0 +1,554 @@
+<div id="overflow-grass-layer" aria-hidden="true">
+    <img
+        src="/images/overflow/grass-bg.jpg"
+        alt=""
+        width="1920"
+        height="1440"
+        fetchpriority="high"
+        decoding="async"
+    />
+</div>
+<div id="overflow-tint-layer" aria-hidden="true"></div>
+<canvas id="overflow-bg" aria-hidden="true"></canvas>
+<div id="overflow-vignette-layer" aria-hidden="true"></div>
+
+<style>
+    #overflow-grass-layer {
+        position: fixed;
+        inset: -16px;
+        z-index: 0;
+        pointer-events: none;
+        contain: strict;
+        transform: translateZ(0);
+    }
+
+    #overflow-grass-layer img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: center;
+        filter: brightness(0.72) contrast(1.06) saturate(0.95);
+    }
+
+    #overflow-tint-layer {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        contain: strict;
+        background: linear-gradient(
+            var(--tint-angle, 135deg),
+            rgba(24, 48, 30, 0.28) 0%,
+            rgba(42, 92, 74, 0.34) 55%,
+            rgba(74, 168, 148, 0.58) 100%
+        );
+    }
+
+    #overflow-bg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        z-index: 0;
+        pointer-events: none;
+        contain: strict;
+    }
+
+    #overflow-vignette-layer {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        contain: strict;
+        background: radial-gradient(
+            circle at 50% 50%,
+            rgba(18, 40, 30, 0.04) 20vmin,
+            rgba(14, 34, 26, 0.36) 80vmax
+        );
+    }
+</style>
+
+<script>
+    const canvas = document.getElementById("overflow-bg") as HTMLCanvasElement | null;
+    const tintLayer = document.getElementById("overflow-tint-layer") as HTMLDivElement | null;
+
+    if (canvas) {
+        const ctx = canvas.getContext("2d", { alpha: true });
+        if (ctx) {
+            let width = 0;
+            let height = 0;
+            let minDim = 0;
+            let maxDim = 0;
+            let dpr = 1;
+            let maxScroll = 1;
+            let scrollRatio = 0;
+            let smoothScroll = 0;
+            let rafId = 0;
+            let isRunning = false;
+            const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+
+            const updateMaxScroll = () => {
+                maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+                scrollRatio = window.scrollY / maxScroll;
+            };
+
+            const resize = () => {
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+                width = window.innerWidth;
+                height = window.innerHeight;
+                minDim = Math.min(width, height);
+                maxDim = Math.max(width, height);
+                canvas.width = Math.floor(width * dpr);
+                canvas.height = Math.floor(height * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.lineCap = "round";
+                ctx.lineJoin = "round";
+
+                if (tintLayer) {
+                    const angleDeg = 180 - (Math.atan2(width, height) * 180) / Math.PI;
+                    tintLayer.style.setProperty("--tint-angle", `${angleDeg.toFixed(2)}deg`);
+                }
+
+                updateMaxScroll();
+            };
+
+            const onPointerMove = (e: PointerEvent) => {
+                pointer.tx = e.clientX / Math.max(width, 1);
+                pointer.ty = e.clientY / Math.max(height, 1);
+            };
+
+            const onScroll = () => {
+                scrollRatio = window.scrollY / maxScroll;
+            };
+
+            interface KnotConfig {
+                p: number;
+                q: number;
+                majorR: number;
+                minorR: number;
+                tubeWidth: number;
+                speed: number;
+                phase: number;
+                cxRatio: number;
+                cyRatio: number;
+                tiltX: number;
+                tiltY: number;
+                tiltZ: number;
+                hueBase: number;
+                hueRange: number;
+                sat: number;
+                specSat: number;
+                lightMin: number;
+                lightMax: number;
+                lightSpan: number;
+                alpha: number;
+                wobbleFreq: number;
+                wobbleAmp: number;
+                cosPU: Float32Array;
+                sinPU: Float32Array;
+                qU: Float32Array;
+                wob1U: Float32Array;
+                wob2U: Float32Array;
+                u3: Float32Array;
+                u2: Float32Array;
+            }
+
+            interface Segment {
+                x1: number;
+                y1: number;
+                x2: number;
+                y2: number;
+                z: number;
+                w: number;
+                hue: number;
+                sat: number;
+                specSat: number;
+                light: number;
+                alpha: number;
+            }
+
+            const steps = 150;
+            const pointCount = steps + 1;
+
+            const createKnot = (cfg: {
+                p: number;
+                q: number;
+                majorR: number;
+                minorR: number;
+                tubeWidth: number;
+                speed: number;
+                phase: number;
+                cxRatio: number;
+                cyRatio: number;
+                tiltX: number;
+                tiltY: number;
+                tiltZ: number;
+                hueBase: number;
+                hueRange: number;
+                sat: number;
+                lightMin: number;
+                lightMax: number;
+                alpha: number;
+                wobbleFreq: number;
+                wobbleAmp: number;
+            }): KnotConfig => {
+                const cosPU = new Float32Array(pointCount);
+                const sinPU = new Float32Array(pointCount);
+                const qU = new Float32Array(pointCount);
+                const wob1U = new Float32Array(pointCount);
+                const wob2U = new Float32Array(pointCount);
+                const u3 = new Float32Array(pointCount);
+                const u2 = new Float32Array(pointCount);
+
+                for (let i = 0; i <= steps; i++) {
+                    const u = (i / steps) * Math.PI * 2;
+                    cosPU[i] = Math.cos(cfg.p * u);
+                    sinPU[i] = Math.sin(cfg.p * u);
+                    qU[i] = cfg.q * u;
+                    wob1U[i] = u * cfg.wobbleFreq;
+                    wob2U[i] = u * (cfg.wobbleFreq - 2);
+                    u3[i] = u * 3;
+                    u2[i] = u * 2;
+                }
+
+                return {
+                    ...cfg,
+                    specSat: Math.max(20, cfg.sat - 10),
+                    lightSpan: cfg.lightMax - cfg.lightMin,
+                    cosPU,
+                    sinPU,
+                    qU,
+                    wob1U,
+                    wob2U,
+                    u3,
+                    u2,
+                };
+            };
+
+            const knots: KnotConfig[] = [
+                // 1. Large organic sage-mint 3D torus knot
+                createKnot({
+                    p: 2,
+                    q: 3,
+                    majorR: 0.34,
+                    minorR: 0.14,
+                    tubeWidth: 0.088,
+                    speed: 0.24,
+                    phase: 0.3,
+                    cxRatio: 0.46,
+                    cyRatio: 0.48,
+                    tiltX: 0.55,
+                    tiltY: -0.35,
+                    tiltZ: 0.22,
+                    hueBase: 146,
+                    hueRange: 22,
+                    sat: 44,
+                    lightMin: 46,
+                    lightMax: 84,
+                    alpha: 0.72,
+                    wobbleFreq: 5,
+                    wobbleAmp: 0.18,
+                }),
+                // 2. Intertwining turquoise-teal organic ribbon
+                createKnot({
+                    p: 3,
+                    q: 5,
+                    majorR: 0.39,
+                    minorR: 0.12,
+                    tubeWidth: 0.068,
+                    speed: -0.19,
+                    phase: 1.9,
+                    cxRatio: 0.56,
+                    cyRatio: 0.54,
+                    tiltX: -0.42,
+                    tiltY: 0.52,
+                    tiltZ: -0.3,
+                    hueBase: 164,
+                    hueRange: 18,
+                    sat: 50,
+                    lightMin: 42,
+                    lightMax: 78,
+                    alpha: 0.68,
+                    wobbleFreq: 4,
+                    wobbleAmp: 0.22,
+                }),
+                // 3. Delicate luminous inner filament weaving through
+                createKnot({
+                    p: 3,
+                    q: 4,
+                    majorR: 0.26,
+                    minorR: 0.11,
+                    tubeWidth: 0.032,
+                    speed: 0.32,
+                    phase: 3.7,
+                    cxRatio: 0.5,
+                    cyRatio: 0.46,
+                    tiltX: 0.78,
+                    tiltY: 0.28,
+                    tiltZ: 0.6,
+                    hueBase: 154,
+                    hueRange: 24,
+                    sat: 48,
+                    lightMin: 60,
+                    lightMax: 92,
+                    alpha: 0.58,
+                    wobbleFreq: 7,
+                    wobbleAmp: 0.26,
+                }),
+            ];
+
+            // Pre-bake soft sunlit meadow bokeh orbs onto offscreen canvases
+            const createOrbTexture = (color: string) => {
+                const size = 128;
+                const half = size * 0.5;
+                const c = document.createElement("canvas");
+                c.width = size;
+                c.height = size;
+                const octx = c.getContext("2d");
+                if (octx) {
+                    const g = octx.createRadialGradient(half, half, 0, half, half, half);
+                    g.addColorStop(0, color);
+                    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+                    octx.fillStyle = g;
+                    octx.fillRect(0, 0, size, size);
+                }
+                return c;
+            };
+
+            const orbs = [
+                { x: 0.22, y: 0.25, r: 0.42, sp: 0.22, tex: createOrbTexture("rgba(134, 178, 92, 0.22)") },
+                { x: 0.78, y: 0.72, r: 0.48, sp: -0.18, tex: createOrbTexture("rgba(88, 184, 162, 0.28)") },
+                { x: 0.55, y: 0.35, r: 0.36, sp: 0.15, tex: createOrbTexture("rgba(182, 224, 186, 0.16)") },
+            ];
+
+            // Reusable buffers to eliminate per-frame allocations
+            const projX = new Float32Array(pointCount);
+            const projY = new Float32Array(pointCount);
+            const projZ = new Float32Array(pointCount);
+            const projScale = new Float32Array(pointCount);
+
+            const totalSegments = knots.length * steps;
+            const segments: Segment[] = new Array(totalSegments);
+            for (let i = 0; i < totalSegments; i++) {
+                segments[i] = {
+                    x1: 0,
+                    y1: 0,
+                    x2: 0,
+                    y2: 0,
+                    z: 0,
+                    w: 0,
+                    hue: 0,
+                    sat: 0,
+                    specSat: 0,
+                    light: 0,
+                    alpha: 0,
+                };
+            }
+
+            const compareZ = (a: Segment, b: Segment) => a.z - b.z;
+
+            const render = (now: number) => {
+                if (!isRunning) return;
+
+                const t = now * 0.001;
+                pointer.x += (pointer.tx - pointer.x) * 0.045;
+                pointer.y += (pointer.ty - pointer.y) * 0.045;
+                smoothScroll += (scrollRatio - smoothScroll) * 0.06;
+
+                ctx.clearRect(0, 0, width, height);
+
+                // Soft sunlit meadow bokeh orbs via pre-baked textures
+                const ptrOffsetX = (pointer.x - 0.5) * 0.06;
+                const scrollOffsetY = smoothScroll * 0.08;
+                for (let i = 0; i < orbs.length; i++) {
+                    const orb = orbs[i];
+                    const ox = (orb.x + Math.sin(t * orb.sp) * 0.05 + ptrOffsetX) * width;
+                    const oy = (orb.y + Math.cos(t * orb.sp * 1.2) * 0.05 - scrollOffsetY) * height;
+                    const rad = maxDim * orb.r;
+                    ctx.drawImage(orb.tex, ox - rad, oy - rad, rad * 2, rad * 2);
+                }
+
+                const fov = minDim * 1.65;
+                const minDepthDenom = fov * 0.35;
+                const invZRange = 1 / (minDim * 0.45);
+
+                const ptrXCentered = pointer.x - 0.5;
+                const ptrYCentered = pointer.y - 0.5;
+                const ptrRotY = ptrXCentered * 0.55;
+                const ptrRotX = ptrYCentered * 0.45;
+                const ptrShiftX = ptrXCentered * minDim * 0.05;
+                const ptrShiftY = ptrYCentered * minDim * 0.05 - smoothScroll * minDim * 0.12;
+                const t085 = t * 0.85;
+                const t055 = t * 0.55;
+                const t06 = t * 0.6;
+                const t09 = t * 0.9;
+                const t04 = t * 0.4;
+
+                let segIdx = 0;
+
+                // Build depth-sortable 3D ribbon segments across all knots
+                for (let ki = 0; ki < knots.length; ki++) {
+                    const k = knots[ki];
+                    const cx = width * k.cxRatio + ptrShiftX;
+                    const cy = height * k.cyRatio + ptrShiftY;
+
+                    const ax = k.tiltX + Math.sin(t * 0.22 + k.phase) * 0.28 + ptrRotX + smoothScroll * 0.7;
+                    const ay = k.tiltY + t * k.speed * 0.55 + ptrRotY;
+                    const az = k.tiltZ + Math.cos(t * 0.18 + k.phase) * 0.24 - smoothScroll * 0.45;
+
+                    // Precompute 3x3 rotation matrix once per knot
+                    const cX = Math.cos(ax);
+                    const sX = Math.sin(ax);
+                    const cY = Math.cos(ay);
+                    const sY = Math.sin(ay);
+                    const cZ = Math.cos(az);
+                    const sZ = Math.sin(az);
+
+                    const m00 = cY * cZ;
+                    const m01 = sX * sY * cZ - cX * sZ;
+                    const m02 = cX * sY * cZ + sX * sZ;
+                    const m10 = cY * sZ;
+                    const m11 = sX * sY * sZ + cX * cZ;
+                    const m12 = cX * sY * sZ - sX * cZ;
+                    const m20 = -sY;
+                    const m21 = sX * cY;
+                    const m22 = cX * cY;
+
+                    const tSpeed14 = t * k.speed * 1.4;
+                    const minorZBase = k.minorR * minDim * 1.55;
+                    const halfWobAmp = k.wobbleAmp * 0.5;
+                    const phase = k.phase;
+                    const cosPU = k.cosPU;
+                    const sinPU = k.sinPU;
+                    const qU = k.qU;
+                    const wob1U = k.wob1U;
+                    const wob2U = k.wob2U;
+                    const u3 = k.u3;
+                    const u2 = k.u2;
+
+                    for (let i = 0; i <= steps; i++) {
+                        const morph =
+                            1 +
+                            Math.sin(wob1U[i] + t085 + phase) * k.wobbleAmp +
+                            Math.cos(wob2U[i] - t055) * halfWobAmp;
+
+                        const qAngle = qU[i] + tSpeed14;
+                        const r = (k.majorR + k.minorR * Math.cos(qAngle)) * minDim * morph;
+                        const lx = r * cosPU[i];
+                        const ly = r * sinPU[i];
+                        const lz = minorZBase * Math.sin(qAngle) * (1 + Math.sin(u3[i] - t06) * 0.22);
+
+                        const rx = lx * m00 + ly * m01 + lz * m02;
+                        const ry = lx * m10 + ly * m11 + lz * m12;
+                        const rz = lx * m20 + ly * m21 + lz * m22;
+
+                        const denom = fov - rz;
+                        const depth = fov / (denom > minDepthDenom ? denom : minDepthDenom);
+
+                        projX[i] = cx + rx * depth;
+                        projY[i] = cy + ry * depth;
+                        projZ[i] = rz;
+                        projScale[i] = depth;
+                    }
+
+                    const tubeBase = minDim * k.tubeWidth;
+
+                    for (let i = 0; i < steps; i++) {
+                        const avgZ = (projZ[i] + projZ[i + 1]) * 0.5;
+                        const avgScale = (projScale[i] + projScale[i + 1]) * 0.5;
+                        let zNorm = (avgZ * invZRange + 1) * 0.5;
+                        if (zNorm < 0) zNorm = 0;
+                        else if (zNorm > 1) zNorm = 1;
+
+                        const sPulse = Math.sin(qU[i] + t09 + phase);
+                        const widthPulse = 0.62 + 0.52 * sPulse * sPulse;
+                        let w = tubeBase * avgScale * widthPulse;
+                        if (w < 4) w = 4;
+
+                        const seg = segments[segIdx++];
+                        seg.x1 = projX[i];
+                        seg.y1 = projY[i];
+                        seg.x2 = projX[i + 1];
+                        seg.y2 = projY[i + 1];
+                        seg.z = avgZ;
+                        seg.w = w;
+                        seg.hue = k.hueBase + Math.sin(u2[i] + t04 + phase) * k.hueRange;
+                        seg.sat = k.sat;
+                        seg.specSat = k.specSat;
+                        seg.light = k.lightMin + k.lightSpan * zNorm;
+                        seg.alpha = k.alpha * (0.48 + 0.52 * zNorm);
+                    }
+                }
+
+                // Painter's algorithm: draw back-to-front so knots weave over/under each other
+                segments.sort(compareZ);
+
+                for (let i = 0; i < totalSegments; i++) {
+                    const s = segments[i];
+                    const hue = ((s.hue * 10 + 0.5) | 0) * 0.1;
+                    const light = ((s.light * 10 + 0.5) | 0) * 0.1;
+                    const alpha = ((s.alpha * 100 + 0.5) | 0) * 0.01;
+
+                    // Base body with subtle depth shadow
+                    ctx.strokeStyle = `hsla(${hue},${s.sat}%,${light}%,${alpha})`;
+                    ctx.lineWidth = s.w;
+                    ctx.beginPath();
+                    ctx.moveTo(s.x1, s.y1);
+                    ctx.lineTo(s.x2, s.y2);
+                    ctx.stroke();
+
+                    // Specular sheen on the upper-left edge for 3D cylindrical volume
+                    const specLight = light + 18 > 96 ? 96 : light + 18;
+                    const specAlpha = ((s.alpha * 42 + 0.5) | 0) * 0.01;
+                    const offset = s.w * 0.14;
+                    ctx.strokeStyle = `hsla(${hue - 6},${s.specSat}%,${specLight}%,${specAlpha})`;
+                    ctx.lineWidth = s.w * 0.34;
+                    ctx.beginPath();
+                    ctx.moveTo(s.x1 - offset, s.y1 - offset);
+                    ctx.lineTo(s.x2 - offset, s.y2 - offset);
+                    ctx.stroke();
+                }
+
+                rafId = requestAnimationFrame(render);
+            };
+
+            const start = () => {
+                if (!isRunning) {
+                    isRunning = true;
+                    rafId = requestAnimationFrame(render);
+                }
+            };
+
+            const stop = () => {
+                if (isRunning) {
+                    isRunning = false;
+                    cancelAnimationFrame(rafId);
+                }
+            };
+
+            const onVisibilityChange = () => {
+                if (document.hidden) {
+                    stop();
+                } else {
+                    start();
+                }
+            };
+
+            resize();
+            window.addEventListener("resize", resize, { passive: true });
+            window.addEventListener("pointermove", onPointerMove, { passive: true });
+            window.addEventListener("scroll", onScroll, { passive: true });
+            document.addEventListener("visibilitychange", onVisibilityChange);
+
+            if (typeof ResizeObserver !== "undefined") {
+                const ro = new ResizeObserver(updateMaxScroll);
+                ro.observe(document.documentElement);
+            }
+
+            if (!document.hidden) {
+                start();
+            }
+        }
+    }
+</script>

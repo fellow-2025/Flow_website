@@ -1,0 +1,1201 @@
+<canvas id="v11-aghdra-bg" aria-hidden="true"></canvas>
+<div id="v11-forest-bg" aria-hidden="true"></div>
+
+<style>
+    #v11-aghdra-bg,
+    #v11-forest-bg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+    }
+
+    #v11-aghdra-bg {
+        background: radial-gradient(ellipse at 48% 42%, #0a2a2d 0%, #031114 42%, #010607 100%);
+    }
+
+    #v11-forest-bg :global(.v11-forest-layer) {
+        position: absolute;
+        top: 0;
+        left: 0;
+        pointer-events: none;
+        will-change: transform, opacity;
+    }
+</style>
+
+<script>
+    const glCanvas = document.getElementById("v11-aghdra-bg") as HTMLCanvasElement | null;
+    const forestContainer = document.getElementById("v11-forest-bg") as HTMLDivElement | null;
+
+    const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+    let scrollRatio = 0;
+    let smoothScroll = 0;
+    let surgeImpulse = 0;
+    let maxScrollCache = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+
+    const updateMaxScroll = () => {
+        maxScrollCache = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+        pointer.tx = e.clientX / Math.max(window.innerWidth, 1);
+        pointer.ty = 1.0 - e.clientY / Math.max(window.innerHeight, 1);
+    };
+
+    const onPointerDown = () => {
+        surgeImpulse = Math.min(1.4, surgeImpulse + 0.65);
+    };
+
+    const onScroll = () => {
+        scrollRatio = window.scrollY / maxScrollCache;
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("load", updateMaxScroll, { once: true });
+    onScroll();
+
+    // ------------------------------------------------------------
+    // Layer 1: WebGL Darker Flyer-Toned AGHDRA Viscous Obsidian Ocean
+    // ------------------------------------------------------------
+    interface GLRenderer {
+        resize: (qualityMul?: number) => void;
+        render: (t: number) => void;
+    }
+
+    const initGL = (canvas: HTMLCanvasElement): GLRenderer | null => {
+        const gl = canvas.getContext("webgl", {
+            alpha: false,
+            antialias: false,
+            depth: false,
+            stencil: false,
+            powerPreference: "high-performance",
+        });
+        if (!gl) return null;
+
+        const vsSource = `
+            attribute vec2 a_pos;
+            void main() {
+                gl_Position = vec4(a_pos, 0.0, 1.0);
+            }
+        `;
+
+        const fsSource = `
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
+            precision mediump float;
+            #endif
+
+            uniform vec2 u_res;
+            uniform float u_invResY;
+            uniform float u_time;
+            uniform float u_surgeScale;
+            uniform vec3 u_ro;
+            uniform vec3 u_fwdFov;
+            uniform vec3 u_right;
+            uniform vec3 u_up;
+            uniform vec3 u_starDir;
+            uniform vec3 u_sRight;
+            uniform vec3 u_sUp;
+            uniform vec3 u_lightDir;
+            uniform vec2 u_tilt1;
+            uniform vec2 u_tilt2;
+            uniform vec2 u_tilt3;
+            uniform float u_heroPower;
+            uniform float u_scrollSoften;
+            uniform float u_scrollDim;
+            uniform vec2 u_grainShift;
+
+            const mat2 M2 = mat2(0.80, 0.60, -0.60, 0.80);
+
+            // Pre-normalized wave directions multiplied by their frequencies
+            const vec2 WDIR0 = vec2(0.054785, 0.335557);   // normalize(0.16, 0.98) * 0.34
+            const vec2 WDIR1 = vec2(-0.268465, 0.397903);  // normalize(-0.56, 0.83) * 0.48
+            const vec2 WDIR2 = vec2(0.547173, 0.467977);   // normalize(0.76, 0.65) * 0.72
+            const vec2 WDIR3 = vec2(-0.818912, -0.500982); // normalize(-0.85, -0.52) * 0.96
+
+            float hash21(vec2 p) {
+                p = fract(p * vec2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return fract(p.x * p.y);
+            }
+
+            vec2 hash22(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.xx + p3.yz) * p3.zy);
+            }
+
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                vec2 u = f * f * (3.0 - 2.0 * f);
+                return mix(
+                    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+                    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+                    u.y
+                );
+            }
+
+            float fbm2(vec2 p) {
+                float v = 0.58 * noise(p);
+                p = M2 * p * 2.03 + vec2(13.1, 7.7);
+                v += 0.29 * noise(p);
+                return v;
+            }
+
+            float fbm3(vec2 p) {
+                float v = 0.5 * noise(p);
+                p = M2 * p * 2.03 + vec2(13.1, 7.7);
+                v += 0.25 * noise(p);
+                p = M2 * p * 2.03 + vec2(13.1, 7.7);
+                v += 0.125 * noise(p);
+                return v;
+            }
+
+            float ridged(vec2 p) {
+                return 1.0 - abs(noise(p) * 2.0 - 1.0);
+            }
+
+            // Blackened volcanic/tar crust & reptilian scale facets (AGHDRA surface)
+            float crustVoronoiChunk(vec2 x, float tPhase) {
+                vec2 n = floor(x);
+                vec2 f = fract(x);
+                float d1 = 8.0;
+                float d2 = 8.0;
+                vec2 bestId = vec2(0.0);
+
+                for (int j = -1; j <= 1; j++) {
+                    for (int i = -1; i <= 1; i++) {
+                        vec2 g = vec2(float(i), float(j));
+                        vec2 cell = n + g;
+                        vec2 o = hash22(cell);
+                        o = 0.5 + 0.42 * sin(tPhase + 6.2831 * o);
+                        vec2 r = g + o - f;
+                        float d = dot(r, r);
+                        if (d < d1) {
+                            d2 = d1;
+                            d1 = d;
+                            bestId = cell;
+                        } else if (d < d2) {
+                            d2 = d;
+                        }
+                    }
+                }
+
+                float edge = sqrt(d2) - sqrt(d1);
+                float idX = hash22(bestId + 19.31).x;
+                return smoothstep(0.02, 0.25, edge) * (0.45 + 0.55 * idX);
+            }
+
+            // Fast pow(x, p) replacements for x in [0, 1] (eliminates expensive log2/exp2 in raymarch loop)
+            float heavyWave22(vec2 p, vec2 dirFreq, float tSpeed, float tShift) {
+                float ph = dot(p, dirFreq) + tSpeed;
+                float x = 0.5 + 0.5 * sin(ph + 0.38 * sin(ph * 1.28 - tShift));
+                return x * x * (0.8 + 0.2 * x);
+            }
+
+            float heavyWave19(vec2 p, vec2 dirFreq, float tSpeed, float tShift) {
+                float ph = dot(p, dirFreq) + tSpeed;
+                float x = 0.5 + 0.5 * sin(ph + 0.38 * sin(ph * 1.28 - tShift));
+                return mix(x, x * x, 0.9);
+            }
+
+            float heavyWave24(vec2 p, vec2 dirFreq, float tSpeed, float tShift) {
+                float ph = dot(p, dirFreq) + tSpeed;
+                float x = 0.5 + 0.5 * sin(ph + 0.38 * sin(ph * 1.28 - tShift));
+                return x * x * (0.6 + 0.4 * x);
+            }
+
+            float heavyWave175(vec2 p, vec2 dirFreq, float tSpeed, float tShift) {
+                float ph = dot(p, dirFreq) + tSpeed;
+                float x = 0.5 + 0.5 * sin(ph + 0.38 * sin(ph * 1.28 - tShift));
+                return mix(x, x * x, 0.75);
+            }
+
+            float oceanWavesFromWarped(vec2 wp, float t) {
+                float tShift = t * 0.15;
+                float h = 0.0;
+                h += heavyWave22(wp, WDIR0, -0.38 * t, tShift) * 1.55;
+                h += heavyWave19(wp, WDIR1, -0.31 * t, tShift) * 0.92;
+                h += heavyWave24(wp, WDIR2, -0.44 * t, tShift) * 0.52;
+                h += heavyWave175(wp, WDIR3, 0.28 * t, tShift) * 0.28;
+
+                float billow = ridged(wp * 0.38 + vec2(0.0, -t * 0.11));
+                h += billow * billow * 0.56;
+
+                return h * u_surgeScale - 1.48;
+            }
+
+            vec2 oceanWarp(vec2 p, float t) {
+                vec2 p0 = p * 0.085;
+                return (vec2(
+                    fbm2(p0 + vec2(t * 0.032, -t * 0.025)),
+                    fbm2(p0 + vec2(-t * 0.025, t * 0.038) + vec2(4.7, 9.2))
+                ) - 0.5) * 2.5;
+            }
+
+            // Monumental slow-churning dark sea
+            float oceanHeightLow(vec2 p, float t) {
+                return oceanWavesFromWarped(p + oceanWarp(p, t), t);
+            }
+
+            // Micro-detail height & crust mask reusing precomputed low-frequency warp & flow
+            vec2 oceanSurfaceWithPrecomp(vec2 p, vec2 warpOffset, vec2 flowOffset, float t, float detailFade, float detailFade2) {
+                float baseH = oceanWavesFromWarped(p + warpOffset, t);
+                if (detailFade <= 0.001) {
+                    return vec2(baseH, 0.0);
+                }
+
+                vec2 cp = p + flowOffset;
+                float c1y = crustVoronoiChunk(cp * 1.18, t * 0.18);
+                float c2y = detailFade2 > 0.01 ? crustVoronoiChunk(M2 * cp * 2.95 + vec2(3.7, 1.9), t * 0.225) * detailFade2 : 0.0;
+
+                float fold1 = ridged(cp * 1.9 + vec2(t * 0.09, -t * 0.15));
+                float fold2 = ridged(M2 * cp * 4.4 + vec2(-t * 0.12, t * 0.10));
+
+                float microH =
+                    c1y * 0.25 +
+                    c2y * 0.10 +
+                    (fold1 * fold1) * 0.16 +
+                    fold2 * 0.06;
+
+                float crustMask = clamp(c1y * 0.74 + c2y * 0.46, 0.0, 1.0);
+                return vec2(baseH + microH * detailFade, crustMask);
+            }
+
+            // Lightweight sky sampler for water reflection & distant fog (no 18-loop star fine-grain needed)
+            vec3 sampleSkySimple(vec3 rd, float t) {
+                const vec3 pitchBlack = vec3(0.002, 0.007, 0.009);
+                const vec3 deepForest = vec3(0.007, 0.036, 0.042);
+                const vec3 tealShaft  = vec3(0.028, 0.135, 0.146);
+                const vec3 paleMist   = vec3(0.180, 0.460, 0.450);
+
+                float y = clamp(rd.y, 0.0, 1.0);
+                vec3 col = mix(deepForest, pitchBlack, smoothstep(0.0, 0.48, y));
+
+                float beamOffset = rd.x - u_starDir.x + rd.y * 0.05;
+                float beam = exp(-beamOffset * beamOffset * 13.5);
+                float mistTex = fbm2(vec2(rd.x * 3.8 + t * 0.018, rd.y * 3.2 - t * 0.022));
+                col += tealShaft * beam * (0.42 + 0.55 * mistTex);
+                col += paleMist * beam * smoothstep(0.45, 0.85, mistTex) * 0.12 * exp(-y * 2.5);
+
+                float sideWall = smoothstep(0.14, 0.52, abs(rd.x + 0.03));
+                float treelineH = 0.05 + sideWall * 0.34
+                                + fbm2(vec2(rd.x * 11.0, 2.3)) * (0.08 + sideWall * 0.16);
+                float inTrees = 1.0 - smoothstep(treelineH - 0.018, treelineH + 0.018, rd.y);
+
+                float lowMist = exp(-abs(rd.y) * 16.0) * (1.0 - sideWall * 0.75);
+                col += tealShaft * lowMist * 0.38;
+
+                // Dark star absorption silhouette in reflection
+                float starFacing = dot(rd, u_starDir);
+                if (starFacing > 0.88) {
+                    vec2 sp = vec2(dot(rd, u_sRight), dot(rd, u_sUp));
+                    float r = length(sp);
+                    float darkHalo = exp(-max(0.0, r - 0.070) * 14.0) * 0.55 * u_heroPower;
+                    float coreMask = 1.0 - smoothstep(0.067, 0.073, r);
+                    col = mix(col, vec3(0.0002, 0.0006, 0.0009), clamp(darkHalo + coreMask, 0.0, 0.96) * (1.0 - inTrees * 0.85));
+                }
+
+                col = mix(col, pitchBlack * 0.7, inTrees * 0.92);
+                return col;
+            }
+
+            // Full nocturnal forest night sky with abstract, granular, dark-luminous star
+            vec3 sampleSky(vec3 rd, float t) {
+                const vec3 pitchBlack = vec3(0.002, 0.007, 0.009);
+                const vec3 deepForest = vec3(0.007, 0.036, 0.042);
+                const vec3 tealShaft  = vec3(0.028, 0.135, 0.146);
+                const vec3 paleMist   = vec3(0.180, 0.460, 0.450);
+
+                float y = clamp(rd.y, 0.0, 1.0);
+                vec3 col = mix(deepForest, pitchBlack, smoothstep(0.0, 0.48, y));
+
+                float beamOffset = rd.x - u_starDir.x + rd.y * 0.05;
+                float beam = exp(-beamOffset * beamOffset * 13.5);
+                float mistTex = fbm3(vec2(rd.x * 3.8 + t * 0.018, rd.y * 3.2 - t * 0.022));
+                col += tealShaft * beam * (0.42 + 0.55 * mistTex);
+                col += paleMist * beam * smoothstep(0.45, 0.85, mistTex) * 0.12 * exp(-y * 2.5);
+
+                float sideWall = smoothstep(0.14, 0.52, abs(rd.x + 0.03));
+                float treelineH = 0.05 + sideWall * 0.34
+                                + fbm3(vec2(rd.x * 11.0, 2.3)) * (0.08 + sideWall * 0.16)
+                                + noise(vec2(rd.x * 28.0, 6.1)) * 0.035;
+                float inTrees = 1.0 - smoothstep(treelineH - 0.018, treelineH + 0.018, rd.y);
+
+                float lowMist = exp(-abs(rd.y) * 16.0) * (1.0 - sideWall * 0.75);
+                col += tealShaft * lowMist * 0.38;
+
+                float starFacing = dot(rd, u_starDir);
+                if (starFacing > 0.78) {
+                    vec2 sp = vec2(dot(rd, u_sRight), dot(rd, u_sUp));
+                    float r2 = dot(sp, sp);
+
+                    if (r2 < 0.36) {
+                        float r = sqrt(r2);
+                        float ang = atan(sp.y, sp.x);
+
+                        vec2 angDir = vec2(cos(ang), sin(ang));
+                        float organicWarp = (fbm3(angDir * 2.3 + vec2(t * 0.11, -t * 0.09)) - 0.5) * 0.028
+                                          + sin(ang * 3.0 + t * 0.22) * 0.0065
+                                          + cos(ang * 5.0 - t * 0.18) * 0.0040;
+                        const float starRad = 0.070;
+                        float dr = r + organicWarp;
+                        float outerDist = max(0.0, dr - starRad);
+
+                        float pGrain1 = hash21(gl_FragCoord.xy + u_grainShift.x);
+                        float pGrain2 = hash21(gl_FragCoord.xy * 0.5 + vec2(19.7, 53.1));
+                        float geoSubtleWarp = (fbm2(sp * 9.5 + vec2(t * 0.07, -t * 0.06)) - 0.5) * 0.0055;
+
+                        float darkLoops = 0.0;
+                        float rimFade = smoothstep(starRad * 0.72, starRad * 1.04, dr);
+
+                        vec2 mp1 = vec2(sp.x * u_tilt1.x - sp.y * u_tilt1.y, sp.x * u_tilt1.y + sp.y * u_tilt1.x);
+                        float mr1 = length(mp1);
+                        float invMr1 = 1.0 / max(mr1, 0.0001);
+                        float sin2_1 = (mp1.x * mp1.x) * (invMr1 * invMr1);
+                        float pole1 = mp1.y * invMr1;
+
+                        float fineDust = smoothstep(0.24, 0.95, pGrain1 * 0.72 + pGrain2 * 0.22 + (sin(pole1 * 14.0 - t * 1.1) * 0.5 + 0.5) * 0.22);
+
+                        if (rimFade > 0.001) {
+                            for (int k = 0; k < 8; k++) {
+                                float fk = float(k);
+                                float shellL = 0.098 + fk * 0.032 + sin(t * 0.17 + fk * 1.2) * 0.005;
+                                float loopR = shellL * sin2_1 + organicWarp * 0.45 + geoSubtleWarp;
+                                float dLoop = abs(mr1 - loopR);
+
+                                float line = exp(-dLoop * (420.0 + fk * 46.0));
+                                float sheath = exp(-dLoop * (115.0 + fk * 14.0)) * fineDust;
+                                float pulseDir = mod(fk, 2.0) < 0.5 ? 1.0 : -1.0;
+                                float ps = 0.5 + 0.5 * sin(pole1 * (6.0 + fk * 1.8) - t * 0.85 * pulseDir + fk * 1.5);
+                                float pulse = 0.48 + 0.52 * ps * sqrt(ps);
+                                float fade = exp(-fk * 0.17) * rimFade;
+
+                                darkLoops += (line * 0.78 + sheath * 0.52) * pulse * fade;
+                            }
+
+                            vec2 mp2 = vec2(sp.x * u_tilt2.x - sp.y * u_tilt2.y, sp.x * u_tilt2.y + sp.y * u_tilt2.x);
+                            float mr2 = length(mp2);
+                            float invMr2 = 1.0 / max(mr2, 0.0001);
+                            float sin2_2 = (mp2.x * mp2.x) * (invMr2 * invMr2);
+                            float pole2 = mp2.y * invMr2;
+
+                            for (int k = 0; k < 6; k++) {
+                                float fk = float(k);
+                                float shellL = 0.105 + fk * 0.038 + cos(t * 0.15 + fk * 1.6) * 0.005;
+                                float loopR = shellL * sin2_2 + organicWarp * 0.40 - geoSubtleWarp;
+                                float dLoop = abs(mr2 - loopR);
+
+                                float line = exp(-dLoop * (450.0 + fk * 50.0));
+                                float sheath = exp(-dLoop * (125.0 + fk * 15.0)) * fineDust;
+                                float pulseDir = mod(fk, 2.0) < 0.5 ? -1.0 : 1.0;
+                                float ps = 0.5 + 0.5 * sin(pole2 * (7.0 + fk * 1.6) - t * 0.78 * pulseDir + fk * 2.1);
+                                float pulse = 0.45 + 0.55 * ps * sqrt(ps);
+                                float fade = exp(-fk * 0.20) * rimFade;
+
+                                darkLoops += (line * 0.70 + sheath * 0.46) * pulse * fade;
+                            }
+
+                            vec2 mp3 = vec2(sp.x * u_tilt3.x - sp.y * u_tilt3.y, sp.x * u_tilt3.y + sp.y * u_tilt3.x);
+                            float mr3 = length(mp3);
+                            float invMr3 = 1.0 / max(mr3, 0.0001);
+                            float sin2_3 = (mp3.x * mp3.x) * (invMr3 * invMr3);
+                            float pole3 = mp3.y * invMr3;
+
+                            for (int k = 0; k < 4; k++) {
+                                float fk = float(k);
+                                float shellL = 0.092 + fk * 0.028 + sin(t * 0.21 + fk * 2.0) * 0.004;
+                                float loopR = shellL * sin2_3 + organicWarp * 0.55;
+                                float dLoop = abs(mr3 - loopR);
+
+                                float line = exp(-dLoop * (470.0 + fk * 44.0));
+                                float sheath = exp(-dLoop * (135.0 + fk * 15.0)) * fineDust;
+                                float ps = 0.5 + 0.5 * sin(pole3 * (8.0 + fk * 2.0) + t * 0.92 + fk);
+                                float pulse = 0.48 + 0.52 * ps * sqrt(ps);
+                                float fade = exp(-fk * 0.22) * rimFade;
+
+                                darkLoops += (line * 0.66 + sheath * 0.44) * pulse * fade;
+                            }
+                        }
+
+                        float darkHalo = exp(-outerDist * 14.0) * (0.35 + 0.55 * fineDust);
+                        float darkSilhouette = clamp((darkLoops * 0.92 + darkHalo * 0.65) * u_heroPower, 0.0, 0.96);
+                        col = mix(col, vec3(0.0002, 0.0006, 0.0009), darkSilhouette * (1.0 - inTrees * 0.85));
+
+                        float coreMask = 1.0 - smoothstep(starRad - 0.0030, starRad + 0.0026, dr);
+                        vec3 blackCore = vec3(0.0001, 0.0003, 0.0005) * (0.6 + 0.4 * pGrain1);
+                        col = mix(col, blackCore, coreMask * (1.0 - inTrees * 0.90));
+                    }
+                }
+
+                col = mix(col, pitchBlack * 0.7, inTrees * 0.92);
+                return col;
+            }
+
+            float ggxSpec(vec3 N, vec3 V, vec3 L, float roughness) {
+                vec3 H = normalize(V + L);
+                float NoH = max(dot(N, H), 0.0);
+                float a = roughness * roughness;
+                float a2 = a * a;
+                float denom = (NoH * NoH) * (a2 - 1.0) + 1.0;
+                return a2 / max(3.14159 * denom * denom, 0.0005);
+            }
+
+            vec3 toneMap(vec3 x) {
+                const float a = 2.51;
+                const float b = 0.03;
+                const float c = 2.43;
+                const float d = 0.59;
+                const float e = 0.14;
+                return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+            }
+
+            void main() {
+                vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) * u_invResY;
+                float t = u_time;
+
+                vec3 rd = normalize(u_fwdFov + u_right * uv.x + u_up * uv.y);
+
+                const float maxDist = 70.0;
+                float rayT = 0.35;
+                float prevT = rayT;
+                bool hit = false;
+                const float maxWaveY = 2.55;
+
+                if (rd.y < 0.24) {
+                    for (int i = 0; i < 28; i++) {
+                        vec3 p = u_ro + rd * rayT;
+                        if (p.y > maxWaveY && rd.y > 0.0) break;
+                        float h = p.y - oceanHeightLow(p.xz, t);
+                        if (h < 0.012) {
+                            hit = true;
+                            break;
+                        }
+                        prevT = rayT;
+                        rayT += max(h * 0.60, 0.09 + rayT * 0.036);
+                        if (rayT > maxDist) break;
+                    }
+                }
+
+                vec3 col;
+                if (!hit) {
+                    col = sampleSky(rd, t);
+                } else {
+                    float lo = prevT;
+                    float hi = rayT;
+                    for (int j = 0; j < 3; j++) {
+                        float mid = 0.5 * (lo + hi);
+                        vec3 pm = u_ro + rd * mid;
+                        float hm = pm.y - oceanHeightLow(pm.xz, t);
+                        if (hm < 0.0) hi = mid;
+                        else lo = mid;
+                    }
+                    rayT = 0.5 * (lo + hi);
+                    vec3 pos = u_ro + rd * rayT;
+
+                    float eps = mix(0.022, 0.12, clamp(rayT / 45.0, 0.0, 1.0));
+                    float detailFade = 1.0 - smoothstep(14.0, 56.0, rayT);
+                    float detailFade2 = 1.0 - smoothstep(10.0, 26.0, rayT);
+
+                    // Compute low-frequency warp & flow once and reuse across the 3 normal samples
+                    vec2 warpOffset = oceanWarp(pos.xz, t);
+                    vec2 flowOffset = vec2(0.0);
+                    if (detailFade > 0.001) {
+                        vec2 fp = pos.xz * 0.26;
+                        vec2 flow = vec2(
+                            fbm2(fp + vec2(t * 0.045, -t * 0.07)),
+                            fbm2(fp + vec2(-t * 0.04, t * 0.055) + vec2(8.1, 3.4))
+                        );
+                        flowOffset = (flow - 0.5) * 1.45 + vec2(0.0, -t * 0.13);
+                    }
+
+                    vec2 sC = oceanSurfaceWithPrecomp(pos.xz, warpOffset, flowOffset, t, detailFade, detailFade2);
+                    float hR = oceanSurfaceWithPrecomp(pos.xz + vec2(eps, 0.0), warpOffset, flowOffset, t, detailFade, detailFade2).x;
+                    float hU = oceanSurfaceWithPrecomp(pos.xz + vec2(0.0, eps), warpOffset, flowOffset, t, detailFade, detailFade2).x;
+
+                    vec3 N = normalize(vec3(sC.x - hR, eps, sC.x - hU));
+                    vec3 V = -rd;
+
+                    float crustMask = sC.y;
+
+                    float roughness = mix(0.085, 0.32, crustMask);
+                    float oneMinusNV = 1.0 - max(dot(N, V), 0.0);
+                    float om2 = oneMinusNV * oneMinusNV;
+                    float fresnel = 0.03 + 0.97 * (om2 * om2 * oneMinusNV);
+
+                    vec3 R = reflect(rd, N);
+                    R.y = max(R.y, 0.005);
+                    vec3 envRefl = sampleSkySimple(R, t);
+
+                    float heightNorm = clamp((pos.y + 1.65) / 3.0, 0.0, 1.0);
+                    vec3 obsidianBase = mix(vec3(0.001, 0.004, 0.005), vec3(0.005, 0.022, 0.026), heightNorm);
+
+                    float ch = (uv.x + 0.02) * 1.55;
+                    float channelOpen = exp(-ch * ch);
+                    float canopyShade = mix(0.24, 1.0, channelOpen);
+
+                    float specSharp = ggxSpec(N, V, u_lightDir, roughness * 0.62);
+                    float specBroad = ggxSpec(N, V, u_lightDir, min(0.55, roughness + 0.18));
+                    float nDotL = max(dot(N, u_lightDir), 0.0);
+
+                    float starkGlint = smoothstep(0.55, 2.4, specSharp * nDotL * (0.4 + 0.8 * fresnel));
+
+                    vec3 specCol =
+                        vec3(0.95, 1.00, 0.99) * (specSharp * 0.22 * nDotL + starkGlint * 0.68) * canopyShade * u_scrollSoften +
+                        vec3(0.26, 0.64, 0.62) * specBroad * 0.11 * nDotL * canopyShade * u_scrollSoften;
+
+                    float sssDot = max(dot(V, -u_lightDir + N * 0.45), 0.0);
+                    float sss2 = sssDot * sssDot;
+                    float sss = (sss2 * sss2 * sqrt(sssDot)) * smoothstep(0.45, 1.0, heightNorm);
+                    vec3 sssCol = vec3(0.04, 0.25, 0.25) * sss * 0.45 * canopyShade;
+
+                    vec3 seaCol = obsidianBase * (0.4 + 0.6 * heightNorm);
+                    seaCol = mix(seaCol, envRefl * 0.62 * canopyShade, fresnel * mix(0.85, 0.35, crustMask));
+                    seaCol += sssCol + specCol;
+
+                    float fogFactor = clamp(1.0 - exp(-rayT * rayT * 0.00068), 0.0, 0.97);
+                    if (fogFactor > 0.005) {
+                        vec3 fogCol = sampleSkySimple(normalize(vec3(rd.x, max(rd.y, 0.01), rd.z)), t);
+                        col = mix(seaCol, fogCol, fogFactor);
+                    } else {
+                        col = seaCol;
+                    }
+                }
+
+                col *= u_scrollDim;
+
+                float vig = smoothstep(1.22, 0.22, length(uv * vec2(0.88, 1.02)));
+                col *= mix(0.26, 1.0, vig);
+
+                col = toneMap(col * 0.92);
+                float grain = (hash21(gl_FragCoord.xy + u_grainShift.y) - 0.5) * 0.022;
+                col = clamp(col + grain, 0.0, 1.0);
+
+                gl_FragColor = vec4(col, 1.0);
+            }
+        `;
+
+        const compile = (type: number, src: string) => {
+            const shader = gl.createShader(type);
+            if (!shader) return null;
+            gl.shaderSource(shader, src);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error("V11 AGHDRA shader compile error:", gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        };
+
+        const vs = compile(gl.VERTEX_SHADER, vsSource);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+        if (!vs || !fs) return null;
+
+        const prog = gl.createProgram();
+        if (!prog) return null;
+
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+            console.error("V11 AGHDRA program link error:", gl.getProgramInfoLog(prog));
+            return null;
+        }
+
+        gl.useProgram(prog);
+
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+        const aPos = gl.getAttribLocation(prog, "a_pos");
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        const uRes = gl.getUniformLocation(prog, "u_res");
+        const uInvResY = gl.getUniformLocation(prog, "u_invResY");
+        const uTime = gl.getUniformLocation(prog, "u_time");
+        const uSurgeScale = gl.getUniformLocation(prog, "u_surgeScale");
+        const uRo = gl.getUniformLocation(prog, "u_ro");
+        const uFwdFov = gl.getUniformLocation(prog, "u_fwdFov");
+        const uRight = gl.getUniformLocation(prog, "u_right");
+        const uUp = gl.getUniformLocation(prog, "u_up");
+        const uStarDir = gl.getUniformLocation(prog, "u_starDir");
+        const uSRight = gl.getUniformLocation(prog, "u_sRight");
+        const uSUp = gl.getUniformLocation(prog, "u_sUp");
+        const uLightDir = gl.getUniformLocation(prog, "u_lightDir");
+        const uTilt1 = gl.getUniformLocation(prog, "u_tilt1");
+        const uTilt2 = gl.getUniformLocation(prog, "u_tilt2");
+        const uTilt3 = gl.getUniformLocation(prog, "u_tilt3");
+        const uHeroPower = gl.getUniformLocation(prog, "u_heroPower");
+        const uScrollSoften = gl.getUniformLocation(prog, "u_scrollSoften");
+        const uScrollDim = gl.getUniformLocation(prog, "u_scrollDim");
+        const uGrainShift = gl.getUniformLocation(prog, "u_grainShift");
+
+        const smoothstep = (e0: number, e1: number, x: number) => {
+            const k = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+            return k * k * (3 - 2 * k);
+        };
+
+        let lastQualityMul = 1.0;
+
+        const resize = (qualityMul = lastQualityMul) => {
+            lastQualityMul = qualityMul;
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.0);
+            const baseScale = window.innerWidth < 768 ? 0.62 : 0.72;
+            let w = Math.max(1, Math.floor(window.innerWidth * dpr * baseScale * qualityMul));
+            let h = Math.max(1, Math.floor(window.innerHeight * dpr * baseScale * qualityMul));
+
+            // Cap total shader pixels (~750k max) so high-res monitors stay silky smooth
+            const maxPixels = 750000 * qualityMul * qualityMul;
+            const curPixels = w * h;
+            if (curPixels > maxPixels) {
+                const shrink = Math.sqrt(maxPixels / curPixels);
+                w = Math.max(1, Math.floor(w * shrink));
+                h = Math.max(1, Math.floor(h * shrink));
+            }
+
+            if (canvas.width !== w || canvas.height !== h) {
+                canvas.width = w;
+                canvas.height = h;
+                gl.viewport(0, 0, w, h);
+                gl.uniform2f(uRes, w, h);
+                gl.uniform1f(uInvResY, 1.0 / Math.max(h, 1));
+            }
+        };
+
+        resize(1.0);
+
+        const render = (t: number) => {
+            const mx = pointer.x - 0.5;
+            const my = pointer.y - 0.5;
+
+            const camSwayX = Math.sin(t * 0.14) * 0.75 + mx * 1.4;
+            const camSwayY = Math.sin(t * 0.24) * 0.16 + Math.cos(t * 0.17) * 0.09;
+            const camZ = t * 0.46;
+
+            const pitch = -0.065 - smoothScroll * 0.1 + my * 0.07;
+            const yaw = mx * 0.12 + Math.sin(t * 0.09) * 0.03;
+
+            const fx = Math.sin(yaw);
+            const fy = pitch;
+            const fz = Math.cos(yaw);
+            const fLen = Math.hypot(fx, fy, fz);
+            const fwdX = fx / fLen;
+            const fwdY = fy / fLen;
+            const fwdZ = fz / fLen;
+
+            const rLen = Math.hypot(fwdZ, fwdX);
+            const rightX = fwdZ / rLen;
+            const rightZ = -fwdX / rLen;
+
+            const upX = fwdY * rightZ;
+            const upY = fwdZ * rightX - fwdX * rightZ;
+            const upZ = -fwdY * rightX;
+
+            const sx = -0.02 + Math.sin(t * 0.05) * 0.03;
+            const sy = 0.2 - smoothScroll * 0.03;
+            const sLen = Math.hypot(sx, sy, 1.0);
+            const starX = sx / sLen;
+            const starY = sy / sLen;
+            const starZ = 1.0 / sLen;
+
+            const srLen = Math.hypot(starZ, starX);
+            const sRightX = starZ / srLen;
+            const sRightZ = -starX / srLen;
+
+            const sUpX = starY * sRightZ;
+            const sUpY = starZ * sRightX - starX * sRightZ;
+            const sUpZ = -starY * sRightX;
+
+            const ly = Math.max(0.085, starY * 0.52);
+            const lLen = Math.hypot(starX, ly, starZ);
+
+            const tilt1 = 0.34 + Math.sin(t * 0.07) * 0.04;
+            const tilt2 = tilt1 + 1.08 + Math.cos(t * 0.05) * 0.03;
+            const tilt3 = tilt1 - 0.94 + Math.sin(t * 0.06) * 0.04;
+
+            const heroPower = 1.0 - smoothstep(0.08, 0.6, smoothScroll) * 0.45;
+            const scrollSoften = 1.0 - smoothstep(0.12, 0.65, smoothScroll) * 0.42;
+            const scrollDim = 1.0 + (0.72 - 1.0) * smoothstep(0.1, 0.55, smoothScroll);
+
+            const frac27 = (t * 2.7) % 1;
+            const frac237 = (t * 23.7) % 1;
+
+            gl.uniform1f(uTime, t);
+            gl.uniform1f(uSurgeScale, 1.0 + surgeImpulse * 0.14);
+            gl.uniform3f(uRo, camSwayX, 2.38 + camSwayY - smoothScroll * 0.32, camZ);
+            gl.uniform3f(uFwdFov, fwdX * 1.32, fwdY * 1.32, fwdZ * 1.32);
+            gl.uniform3f(uRight, rightX, 0.0, rightZ);
+            gl.uniform3f(uUp, upX, upY, upZ);
+            gl.uniform3f(uStarDir, starX, starY, starZ);
+            gl.uniform3f(uSRight, sRightX, 0.0, sRightZ);
+            gl.uniform3f(uSUp, sUpX, sUpY, sUpZ);
+            gl.uniform3f(uLightDir, starX / lLen, ly / lLen, starZ / lLen);
+            gl.uniform2f(uTilt1, Math.cos(tilt1), Math.sin(tilt1));
+            gl.uniform2f(uTilt2, Math.cos(tilt2), Math.sin(tilt2));
+            gl.uniform2f(uTilt3, Math.cos(tilt3), Math.sin(tilt3));
+            gl.uniform1f(uHeroPower, heroPower);
+            gl.uniform1f(uScrollSoften, scrollSoften);
+            gl.uniform1f(uScrollDim, scrollDim);
+            gl.uniform2f(uGrainShift, frac27 * 41.0, frac237 * 100.0);
+
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+        };
+
+        return { resize, render };
+    };
+
+    // ------------------------------------------------------------
+    // Layer 2: Procedural Lush Nocturnal Forest Canopy, Overhanging Branches & Rocks
+    // Pre-rendered into 3 GPU-composited <canvas> layers at 1x resolution
+    // ------------------------------------------------------------
+    interface ForestRenderer {
+        rebuild: () => void;
+        update: (t: number) => void;
+    }
+
+    const initForest = (container: HTMLDivElement): ForestRenderer => {
+        const makeRng = (seed: number) => {
+            let s = seed >>> 0;
+            return () => {
+                s = (s * 1664525 + 1013904223) >>> 0;
+                return s / 4294967296;
+            };
+        };
+
+        interface FoliageLayer {
+            canvas: HTMLCanvasElement;
+            depth: number;
+            swayAmp: number;
+            swaySpeed: number;
+            phase: number;
+            anchorX: number;
+            anchorY: number;
+            lastOpacity: number;
+        }
+
+        const layerConfigs = [
+            { depth: 0.45, swayAmp: 4.5, swaySpeed: 0.42, phase: 0.4 },
+            { depth: 0.95, swayAmp: 7.5, swaySpeed: 0.56, phase: 2.1 },
+            { depth: 1.25, swayAmp: 2.0, swaySpeed: 0.32, phase: 4.0 },
+        ];
+
+        const layers: FoliageLayer[] = layerConfigs.map((cfg) => {
+            const c = document.createElement("canvas");
+            c.className = "v11-forest-layer";
+            container.appendChild(c);
+            return {
+                canvas: c,
+                ...cfg,
+                anchorX: 48,
+                anchorY: 48,
+                lastOpacity: -1,
+            };
+        });
+
+        const addLeafToPath = (
+            lctx: CanvasRenderingContext2D,
+            x: number,
+            y: number,
+            len: number,
+            wid: number,
+            cosA: number,
+            sinA: number
+        ) => {
+            const mx = len * 0.48;
+            const c1x = x + mx * cosA + wid * sinA;
+            const c1y = y + mx * sinA - wid * cosA;
+            const ex = x + len * cosA;
+            const ey = y + len * sinA;
+            const c2x = x + mx * cosA - wid * sinA;
+            const c2y = y + mx * sinA + wid * cosA;
+
+            lctx.moveTo(x, y);
+            lctx.quadraticCurveTo(c1x, c1y, ex, ey);
+            lctx.quadraticCurveTo(c2x, c2y, x, y);
+        };
+
+        const drawLeafCluster = (
+            lctx: CanvasRenderingContext2D,
+            cx: number,
+            cy: number,
+            radius: number,
+            count: number,
+            rng: () => number,
+            darkColor: string,
+            rimColor: string,
+            lightX: number,
+            lightY: number
+        ) => {
+            const dx = lightX - cx;
+            const dy = lightY - cy;
+            const dLen = Math.max(1, Math.hypot(dx, dy));
+            const rx = (dx / dLen) * 2.2;
+            const ry = (dy / dLen) * 2.2;
+
+            const leaves: Array<{ x: number; y: number; len: number; wid: number; cosA: number; sinA: number }> = [];
+            for (let i = 0; i < count; i++) {
+                const a = rng() * Math.PI * 2;
+                const r = Math.sqrt(rng()) * radius;
+                const lx = cx + Math.cos(a) * r;
+                const ly = cy + Math.sin(a) * r;
+                const len = radius * (0.28 + rng() * 0.46);
+                const wid = len * (0.24 + rng() * 0.22);
+                const ang = a + (rng() - 0.5) * 1.1;
+                leaves.push({ x: lx, y: ly, len, wid, cosA: Math.cos(ang), sinA: Math.sin(ang) });
+            }
+
+            lctx.fillStyle = rimColor;
+            lctx.beginPath();
+            for (let i = 0; i < leaves.length; i++) {
+                const lf = leaves[i];
+                addLeafToPath(lctx, lf.x + rx, lf.y + ry, lf.len * 1.03, lf.wid * 1.03, lf.cosA, lf.sinA);
+            }
+            lctx.fill();
+
+            lctx.fillStyle = darkColor;
+            lctx.beginPath();
+            for (let i = 0; i < leaves.length; i++) {
+                const lf = leaves[i];
+                addLeafToPath(lctx, lf.x, lf.y, lf.len, lf.wid, lf.cosA, lf.sinA);
+            }
+            lctx.fill();
+        };
+
+        const drawBranch = (
+            lctx: CanvasRenderingContext2D,
+            x: number,
+            y: number,
+            len: number,
+            angle: number,
+            thickness: number,
+            depth: number,
+            rng: () => number,
+            darkColor: string,
+            rimColor: string,
+            lightX: number,
+            lightY: number
+        ) => {
+            if (depth <= 0 || len < 8) return;
+
+            const bend = (rng() - 0.5) * 0.45;
+            const midX = x + Math.cos(angle + bend * 0.5) * len * 0.52;
+            const midY = y + Math.sin(angle + bend * 0.5) * len * 0.52;
+            const endX = x + Math.cos(angle + bend) * len;
+            const endY = y + Math.sin(angle + bend) * len;
+
+            lctx.strokeStyle = rimColor;
+            lctx.lineWidth = thickness + 1.2;
+            lctx.lineCap = "round";
+            lctx.beginPath();
+            lctx.moveTo(x + 1, y + 1);
+            lctx.quadraticCurveTo(midX + 1, midY + 1, endX + 1, endY + 1);
+            lctx.stroke();
+
+            lctx.strokeStyle = darkColor;
+            lctx.lineWidth = thickness;
+            lctx.beginPath();
+            lctx.moveTo(x, y);
+            lctx.quadraticCurveTo(midX, midY, endX, endY);
+            lctx.stroke();
+
+            if (depth <= 3) {
+                const clusterR = Math.max(18, len * (0.48 + rng() * 0.35));
+                const leafCount = Math.round(14 + depth * 6);
+                drawLeafCluster(lctx, endX, endY, clusterR, leafCount, rng, darkColor, rimColor, lightX, lightY);
+                if (depth <= 2) {
+                    drawLeafCluster(
+                        lctx,
+                        midX,
+                        midY,
+                        clusterR * 0.72,
+                        Math.round(leafCount * 0.65),
+                        rng,
+                        darkColor,
+                        rimColor,
+                        lightX,
+                        lightY
+                    );
+                }
+            }
+
+            const subCount = depth > 2 ? 2 + (rng() > 0.45 ? 1 : 0) : 2;
+            for (let i = 0; i < subCount; i++) {
+                const spread = (i - (subCount - 1) * 0.5) * (0.55 + rng() * 0.35) + (rng() - 0.5) * 0.25;
+                const tPos = 0.55 + rng() * 0.45;
+                const bx = x + (endX - x) * tPos;
+                const by = y + (endY - y) * tPos;
+                drawBranch(
+                    lctx,
+                    bx,
+                    by,
+                    len * (0.64 + rng() * 0.16),
+                    angle + bend + spread,
+                    Math.max(1.2, thickness * 0.66),
+                    depth - 1,
+                    rng,
+                    darkColor,
+                    rimColor,
+                    lightX,
+                    lightY
+                );
+            }
+        };
+
+        const drawRockAndUndergrowth = (
+            lctx: CanvasRenderingContext2D,
+            w: number,
+            h: number,
+            rng: () => number,
+            lightX: number,
+            lightY: number
+        ) => {
+            const drawBank = (pts: Array<[number, number]>, rimShiftX: number) => {
+                lctx.fillStyle = "rgba(38, 112, 108, 0.18)";
+                lctx.beginPath();
+                lctx.moveTo(pts[0][0] + rimShiftX, pts[0][1] - 2);
+                for (let i = 1; i < pts.length; i++) {
+                    lctx.lineTo(pts[i][0] + rimShiftX, pts[i][1] - 2);
+                }
+                lctx.closePath();
+                lctx.fill();
+
+                lctx.fillStyle = "#010607";
+                lctx.beginPath();
+                lctx.moveTo(pts[0][0], pts[0][1]);
+                for (let i = 1; i < pts.length; i++) {
+                    lctx.lineTo(pts[i][0], pts[i][1]);
+                }
+                lctx.closePath();
+                lctx.fill();
+            };
+
+            drawBank(
+                [
+                    [-30, h + 30],
+                    [-30, h * 0.68],
+                    [w * 0.08, h * 0.72],
+                    [w * 0.16, h * 0.78],
+                    [w * 0.24, h * 0.84],
+                    [w * 0.3, h * 0.94],
+                    [w * 0.34, h + 30],
+                ],
+                3
+            );
+
+            drawBank(
+                [
+                    [w + 30, h + 30],
+                    [w + 30, h * 0.66],
+                    [w * 0.9, h * 0.72],
+                    [w * 0.83, h * 0.8],
+                    [w * 0.74, h * 0.87],
+                    [w * 0.66, h * 0.95],
+                    [w * 0.62, h + 30],
+                ],
+                -3
+            );
+
+            for (let i = 0; i < 16; i++) {
+                const isLeft = i < 8;
+                const fx = isLeft ? w * (0.01 + rng() * 0.19) : w * (0.8 + rng() * 0.19);
+                const fy = h * (0.66 + rng() * 0.3);
+                drawLeafCluster(
+                    lctx,
+                    fx,
+                    fy,
+                    Math.min(w, h) * (0.04 + rng() * 0.045),
+                    24,
+                    rng,
+                    "#02090b",
+                    "rgba(45, 130, 124, 0.17)",
+                    lightX,
+                    lightY
+                );
+            }
+        };
+
+        const rebuild = () => {
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+            const pad = 48;
+            const lw = width + pad * 2;
+            const lh = height + pad * 2;
+            const minDim = Math.min(width, height);
+            const lightX = lw * 0.48;
+            const lightY = lh * 0.44;
+            const reach = width < 640 ? 0.72 : 1.0;
+
+            const prepLayer = (lay: FoliageLayer) => {
+                lay.anchorX = pad;
+                lay.anchorY = pad;
+                lay.canvas.width = lw;
+                lay.canvas.height = lh;
+                lay.canvas.style.width = `${lw}px`;
+                lay.canvas.style.height = `${lh}px`;
+                const lctx = lay.canvas.getContext("2d")!;
+                lctx.clearRect(0, 0, lw, lh);
+                return lctx;
+            };
+
+            const ctxA = prepLayer(layers[0]);
+            const rngA = makeRng(11023);
+            const darkA = "#031012";
+            const rimA = "rgba(62, 168, 158, 0.24)";
+
+            drawBranch(ctxA, pad - 10, pad + height * 0.3, minDim * 0.26 * reach, -0.18, 12, 5, rngA, darkA, rimA, lightX, lightY);
+            drawBranch(ctxA, pad - 10, pad + height * 0.56, minDim * 0.24 * reach, -0.35, 11, 5, rngA, darkA, rimA, lightX, lightY);
+            drawBranch(ctxA, pad + width + 10, pad + height * 0.26, minDim * 0.27 * reach, Math.PI + 0.16, 12, 5, rngA, darkA, rimA, lightX, lightY);
+            drawBranch(ctxA, pad + width + 10, pad + height * 0.54, minDim * 0.25 * reach, Math.PI + 0.34, 11, 5, rngA, darkA, rimA, lightX, lightY);
+            drawBranch(ctxA, pad + width * 0.18, pad - 12, minDim * 0.25 * reach, Math.PI * 0.42, 11, 5, rngA, darkA, rimA, lightX, lightY);
+            drawBranch(ctxA, pad + width * 0.8, pad - 12, minDim * 0.22 * reach, Math.PI * 0.62, 10, 4, rngA, darkA, rimA, lightX, lightY);
+
+            const ctxB = prepLayer(layers[1]);
+            const rngB = makeRng(23061);
+            const darkB = "#01080a";
+            const rimB = "rgba(92, 206, 196, 0.22)";
+
+            drawBranch(ctxB, pad - 18, pad + height * 0.04, minDim * 0.28 * reach, 0.42, 15, 5, rngB, darkB, rimB, lightX, lightY);
+            drawBranch(ctxB, pad - 18, pad + height * 0.42, minDim * 0.22 * reach, -0.05, 12, 4, rngB, darkB, rimB, lightX, lightY);
+            drawBranch(ctxB, pad + width + 18, pad + height * 0.08, minDim * 0.26 * reach, Math.PI - 0.38, 14, 5, rngB, darkB, rimB, lightX, lightY);
+            drawBranch(ctxB, pad + width + 18, pad + height * 0.44, minDim * 0.23 * reach, Math.PI + 0.08, 12, 4, rngB, darkB, rimB, lightX, lightY);
+            drawBranch(ctxB, pad + width * 0.04, pad - 16, minDim * 0.24 * reach, Math.PI * 0.36, 13, 4, rngB, darkB, rimB, lightX, lightY);
+            drawBranch(ctxB, pad + width * 0.94, pad - 16, minDim * 0.22 * reach, Math.PI * 0.66, 12, 4, rngB, darkB, rimB, lightX, lightY);
+
+            const ctxC = prepLayer(layers[2]);
+            const rngC = makeRng(44119);
+            drawRockAndUndergrowth(ctxC, lw, lh, rngC, lightX, lightY);
+        };
+
+        rebuild();
+
+        const update = (t: number) => {
+            const px = (pointer.x - 0.5) * -18;
+            const py = (0.5 - pointer.y) * -12;
+
+            for (let i = 0; i < layers.length; i++) {
+                const lay = layers[i];
+                const windX = Math.sin(t * lay.swaySpeed + lay.phase) * lay.swayAmp;
+                const windY = Math.cos(t * lay.swaySpeed * 0.72 + lay.phase) * lay.swayAmp * 0.42;
+                const tx = -lay.anchorX + windX + px * lay.depth;
+                const ty = -lay.anchorY + windY + py * lay.depth;
+
+                lay.canvas.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+
+                const scrollFade =
+                    i === 2
+                        ? Math.max(0.55, 1 - smoothScroll * 0.45)
+                        : Math.max(0.68, 1 - smoothScroll * 0.28);
+
+                if (Math.abs(scrollFade - lay.lastOpacity) > 0.002) {
+                    lay.lastOpacity = scrollFade;
+                    lay.canvas.style.opacity = scrollFade.toFixed(3);
+                }
+            }
+        };
+
+        return { rebuild, update };
+    };
+
+    // ------------------------------------------------------------
+    // Unified Animation Loop + Adaptive Resolution + Visibility Lifecycle
+    // ------------------------------------------------------------
+    const glRenderer = glCanvas ? initGL(glCanvas) : null;
+    const forestRenderer = forestContainer ? initForest(forestContainer) : null;
+
+    let animId = 0;
+    let elapsedTime = 0;
+    let lastFrameTime = performance.now();
+    let isRunning = !document.hidden;
+
+    // Adaptive resolution controller: smoothly scales WebGL buffer if frame time exceeds budget
+    let qualityMul = 1.0;
+    let avgFrameMs = 16.6;
+    let sampleCount = 0;
+
+    const tick = (now: number) => {
+        if (!isRunning) return;
+
+        const rawMs = now - lastFrameTime;
+        const dt = Math.min(0.05, Math.max(0, rawMs * 0.001));
+        lastFrameTime = now;
+        elapsedTime += dt;
+
+        // Track rolling frame time (ignore huge spikes like tab switch)
+        if (rawMs > 0 && rawMs < 200) {
+            avgFrameMs = avgFrameMs * 0.9 + rawMs * 0.1;
+            sampleCount++;
+            if (sampleCount >= 24 && glRenderer) {
+                sampleCount = 0;
+                if (avgFrameMs > 22 && qualityMul > 0.55) {
+                    qualityMul = Math.max(0.55, +(qualityMul - 0.1).toFixed(2));
+                    glRenderer.resize(qualityMul);
+                } else if (avgFrameMs < 14 && qualityMul < 1.0) {
+                    qualityMul = Math.min(1.0, +(qualityMul + 0.05).toFixed(2));
+                    glRenderer.resize(qualityMul);
+                }
+            }
+        }
+
+        pointer.x += (pointer.tx - pointer.x) * 0.025;
+        pointer.y += (pointer.ty - pointer.y) * 0.025;
+        smoothScroll += (scrollRatio - smoothScroll) * 0.04;
+        surgeImpulse = Math.max(0, surgeImpulse - dt * 0.45);
+
+        glRenderer?.render(elapsedTime);
+        forestRenderer?.update(elapsedTime);
+
+        animId = requestAnimationFrame(tick);
+    };
+
+    if (isRunning) {
+        animId = requestAnimationFrame(tick);
+    }
+
+    const onVisibilityChange = () => {
+        if (document.hidden) {
+            isRunning = false;
+            cancelAnimationFrame(animId);
+        } else {
+            isRunning = true;
+            lastFrameTime = performance.now();
+            avgFrameMs = 16.6;
+            sampleCount = 0;
+            animId = requestAnimationFrame(tick);
+        }
+    };
+
+    let resizeTimer: number | undefined;
+    const onResize = () => {
+        updateMaxScroll();
+        glRenderer?.resize(qualityMul);
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => {
+            updateMaxScroll();
+            forestRenderer?.rebuild();
+        }, 150);
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("resize", onResize, { passive: true });
+
+    window.addEventListener("beforeunload", () => {
+        isRunning = false;
+        cancelAnimationFrame(animId);
+        window.clearTimeout(resizeTimer);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("resize", onResize);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("scroll", onScroll);
+    });
+</script>

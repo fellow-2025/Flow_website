@@ -1,0 +1,22 @@
+---
+const performers = [
+    "chell_rui",
+    "Kosei Nakajima",
+    "M4ss0",
+    "in the blue shirt",
+    "sbm",
+    "vein",
+    "きむらこうや",
+    "こん",
+    "高島",
+    "米田",
+];
+---
+
+<ul class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3">
+    {
+        performers.map((name) => (
+            <li class="text-2xl tracking-wide">{name}</li>
+        ))
+    }
+</ul>

@@ -1,0 +1,197 @@
+---
+import { getDay, getMonth, getDate, getYear } from "date-fns";
+import { google, type CalendarEvent } from "calendar-link";
+import { Icon } from "astro-icon/components";
+import { type simplePalette, defaultPalette } from "../../types";
+
+type Time = {
+    hr: number;
+    mn: number;
+};
+
+interface Props {
+    nVol: number;
+    dateDay1: Date;
+    dateDay2: Date;
+    timeFrom: Time;
+    timeTo: Time;
+    place0: string;
+    place1: string;
+    placeAddr?: string;
+    hashtag: string;
+    heldBy: string;
+    colors?: simplePalette;
+}
+
+const {
+    nVol,
+    dateDay1,
+    dateDay2,
+    timeFrom,
+    timeTo,
+    place0,
+    place1,
+    placeAddr,
+    hashtag,
+    heldBy,
+    colors,
+} = Astro.props;
+
+const dayOfWeek = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const day1Str = dayOfWeek[getDay(dateDay1)];
+const day2Str = dayOfWeek[getDay(dateDay2)];
+
+const makeCalLink = (date: Date, dayLabel: string) => {
+    const start = structuredClone(date).setHours(timeFrom.hr, timeFrom.mn);
+    const end = structuredClone(date).setHours(timeTo.hr, timeTo.mn);
+    const event: CalendarEvent = {
+        title: `Flow vol.${nVol} (${dayLabel})`,
+        description: `オーディオビジュアルイベント『Flow』の第${nVol}回（${dayLabel}）。\nhttps://flow-fellow.net/events/vol${nVol}/`,
+        start,
+        end,
+        location: placeAddr ? `${place0}, ${place1}, ${placeAddr}` : `${place0}, ${place1}`,
+    };
+    return google(event);
+};
+
+const gCalDay1 = makeCalLink(dateDay1, "Day 1");
+const gCalDay2 = makeCalLink(dateDay2, "Day 2");
+
+const timeText = `${timeFrom.hr}:${String(timeFrom.mn).padStart(2, "0")} ~ ${timeTo.hr}:${String(timeTo.mn).padStart(2, "0")}`;
+---
+
+<div class="wrapper w-full h-full min-h-screen text-color flex justify-between items-center flex-col">
+    <p class="font-nijimi py-3">オーディオビジュアルイベント / フロウ vol.{nVol}</p>
+
+    <div class="info font-shan w-11/12 sm:w-4/5 md:w-1/2 lg:w-2/5 max-w-xl pt-16 pb-8">
+        <div class="title-block mb-8">
+            <h1 class="font-nijimi">
+                <div class="variable-color-logo" role="img" aria-label={`FLOW vol.${nVol} ロゴ`}></div>
+            </h1>
+            <p class="vol-badge font-serif italic">vol.{nVol}</p>
+        </div>
+
+        <ul class="date-list">
+            <li>
+                <span class="year-label">{getYear(dateDay1)}</span>
+                {getMonth(dateDay1) + 1}/{getDate(dateDay1)}. {day1Str}
+                <span class="date-sep">&amp;</span>
+                {getMonth(dateDay2) + 1}/{getDate(dateDay2)}. {day2Str}
+            </li>
+            <li>{timeText} <span class="text-sm opacity-80">(Both Days)</span></li>
+        </ul>
+
+        <ul>
+            <li><small>at</small> {place0}</li>
+            <li>
+                on {place1}<br />
+                {hashtag}
+            </li>
+        </ul>
+
+        <div class="calendar flex flex-wrap justify-end gap-2 mt-4">
+            <a
+                href={gCalDay1}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 p-2 px-3 rounded-md transition-all calendar-button-color hover:bg-white/40"
+            >
+                <Icon class="inline-block w-5 h-auto" name="material-symbols-light:calendar-add-on-outline" />
+                <span>Calendar (Day 1)</span>
+            </a>
+            <a
+                href={gCalDay2}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 p-2 px-3 rounded-md transition-all calendar-button-color hover:bg-white/40"
+            >
+                <Icon class="inline-block w-5 h-auto" name="material-symbols-light:calendar-add-on-outline" />
+                <span>Calendar (Day 2)</span>
+            </a>
+        </div>
+    </div>
+
+    <div class="w-full flex flex-col sm:flex-row justify-around items-center gap-4 px-5 font-nijimi pb-4">
+        <p>入場無料・予約不要・入退場自由</p>
+
+        <div class="flex gap-3 items-center">
+            <p class="font-nijimi">Produced by</p>
+            <div class="variable-color-fellow-logo" role="img" aria-label={`${heldBy}のロゴ`}></div>
+        </div>
+    </div>
+</div>
+
+<style define:vars={colors ? colors : defaultPalette}>
+    .title-block {
+        position: relative;
+    }
+
+    .variable-color-logo {
+        width: 100%;
+        aspect-ratio: 250 / 145;
+        mask: url("/images/Flow_Logo_Large.webp") center no-repeat;
+        mask-size: contain;
+        background-color: var(--accent);
+    }
+
+    .vol-badge {
+        text-align: end;
+        font-size: clamp(1.5rem, 3.2vw, 2.25rem);
+        line-height: 1;
+        margin-top: -0.35rem;
+        letter-spacing: 0.06em;
+        opacity: 0.92;
+    }
+
+    .variable-color-fellow-logo {
+        height: 30px;
+        aspect-ratio: 591 / 240;
+        mask: url("/images/fellow_invert.webp") center no-repeat;
+        mask-size: contain;
+        background-color: var(--accent);
+    }
+
+    .text-color {
+        color: var(--txt);
+    }
+
+    .calendar-button-color {
+        color: var(--txt);
+        border: 1px dashed var(--txt);
+        background-color: rgba(255, 255, 255, 0.25);
+        backdrop-filter: blur(6px);
+        font-size: 0.9rem;
+    }
+
+    .info ul {
+        text-align: end;
+        margin-top: 0.65rem;
+    }
+
+    .info ul li {
+        font-size: clamp(1.35rem, 3.4vw, 1.875rem);
+        line-height: 2.25rem;
+    }
+
+    .info ul li:first-child {
+        font-weight: bold;
+    }
+
+    .info ul li:last-child {
+        font-size: 1.125rem;
+        line-height: 1.75rem;
+    }
+
+    .year-label {
+        font-size: 0.62em;
+        font-weight: 500;
+        margin-right: 0.35rem;
+        opacity: 0.78;
+    }
+
+    .date-sep {
+        margin: 0 0.25rem;
+        font-weight: 400;
+        opacity: 0.75;
+    }
+</style>

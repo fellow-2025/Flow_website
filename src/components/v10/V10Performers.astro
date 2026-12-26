@@ -1,0 +1,77 @@
+---
+const day1Performers = [
+    "風☆族 & ゆゆ",
+    "Ni",
+    "ゆnovation & 岡本斗志貴",
+    "moiri & Luna",
+    "niuse & Noi",
+    "in the blue shirt & MitaniMayu",
+    "Gassyoh vs. mirrorboy",
+    "vein",
+    "HitaHita",
+];
+
+const day2Performers = [
+    "steeeeeeeeeeem → YBV2 B2B Lazuline & Kizuki Imai",
+    "Glavital & Chihiro",
+    "monoton",
+    "ハト & 可ノウ星",
+    "km: & sbm",
+    "Manasikatama & nanokame",
+    "MISOLA",
+    "NxPC.Lab & Latent Media Lab.",
+    "高島 & tsuchifumazu",
+    "Fellow",
+];
+---
+
+<div class="grid grid-cols-1 md:grid-cols-2 gap-10 py-2">
+    <div class="day-column">
+        <h3 class="day-heading font-shan mb-5 pb-2">
+            <span class="day-label">DAY 1</span>
+            <span class="day-date">3.14 (SAT)</span>
+        </h3>
+        <ul class="flex flex-col gap-5 p-1">
+            {
+                day1Performers.map((name) => (
+                    <li class="text-xl sm:text-2xl leading-snug">{name}</li>
+                ))
+            }
+        </ul>
+    </div>
+
+    <div class="day-column">
+        <h3 class="day-heading font-shan mb-5 pb-2">
+            <span class="day-label">DAY 2</span>
+            <span class="day-date">3.15 (SUN)</span>
+        </h3>
+        <ul class="flex flex-col gap-5 p-1">
+            {
+                day2Performers.map((name) => (
+                    <li class="text-xl sm:text-2xl leading-snug">{name}</li>
+                ))
+            }
+        </ul>
+    </div>
+</div>
+
+<style>
+    .day-heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        border-bottom: 1px dashed rgba(62, 61, 112, 0.3);
+    }
+
+    .day-label {
+        font-size: 1.5rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+    }
+
+    .day-date {
+        font-size: 1rem;
+        opacity: 0.8;
+        letter-spacing: 0.05em;
+    }
+</style>

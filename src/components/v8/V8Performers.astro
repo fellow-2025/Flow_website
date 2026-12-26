@@ -1,0 +1,17 @@
+---
+const performers = [
+    "fuMic_acid & TMAG",
+    "Luna",
+    "keeeitaro & Noi",
+    "SUBMIT",
+    "monoton",
+];
+---
+
+<ul class="flex flex-col gap-6 p-3">
+    {
+        performers.map((name) => (
+            <li class="text-2xl">{name}</li>
+        ))
+    }
+</ul>

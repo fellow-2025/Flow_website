@@ -1,0 +1,17 @@
+---
+const performers = [
+    "LCDream & MizutaniBau",
+    "moistpeace",
+    "今井希築 & sbm",
+    "foana & きむらこうや",
+    "SELDO & Syukatsudou",
+];
+---
+
+<ul class="flex flex-col gap-6 p-3">
+    {
+        performers.map((name) => (
+            <li class="text-2xl">{name}</li>
+        ))
+    }
+</ul>
