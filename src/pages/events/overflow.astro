@@ -30,6 +30,14 @@ const colors: simplePalette = {
     favicon="/favicon.ico"
     colors={colors}
 >
+    <link
+        slot="head"
+        rel="preload"
+        as="image"
+        type="image/jpeg"
+        href="/images/overflow/grass-bg.jpg"
+        fetchpriority="high"
+    />
     <OverflowBg />
 
     <main id="overflow-main">
@@ -62,8 +70,11 @@ const colors: simplePalette = {
                         <img
                             src="/images/overflow/flyer.jpg"
                             alt="OVER!FLOW フライヤー"
-                            class="w-full max-w-lg rounded shadow-lg"
+                            width="1414"
+                            height="2000"
+                            class="w-full max-w-lg h-auto rounded shadow-lg"
                             loading="lazy"
+                            decoding="async"
                         />
                     </div>
                 </Container>
@@ -78,10 +89,39 @@ const colors: simplePalette = {
                                 https://x.com/flow_fellow/status/1995075193325457781
                             </a>
                         </blockquote>
-                        <script is:inline async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>
                     </div>
                 </Container>
             </section>
+            <script>
+                const reportSection = document.getElementById("report");
+                if (reportSection) {
+                    let loaded = false;
+                    const loadTwitterWidgets = () => {
+                        if (loaded) return;
+                        loaded = true;
+                        const s = document.createElement("script");
+                        s.src = "https://platform.twitter.com/widgets.js";
+                        s.async = true;
+                        s.charset = "utf-8";
+                        document.body.appendChild(s);
+                    };
+
+                    if ("IntersectionObserver" in window) {
+                        const observer = new IntersectionObserver(
+                            (entries) => {
+                                if (entries.some((e) => e.isIntersecting)) {
+                                    observer.disconnect();
+                                    loadTwitterWidgets();
+                                }
+                            },
+                            { rootMargin: "400px 0px" }
+                        );
+                        observer.observe(reportSection);
+                    } else {
+                        loadTwitterWidgets();
+                    }
+                }
+            </script>
 
             <section id="externalLinks" class="font-nijimi mt-12">
                 <Container>

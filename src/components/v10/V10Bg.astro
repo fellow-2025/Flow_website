@@ -24,8 +24,14 @@
     const floatCanvas = document.getElementById("v10-float-bg") as HTMLCanvasElement | null;
 
     const pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 };
+    let maxScroll = 1;
     let scrollRatio = 0;
     let smoothScroll = 0;
+
+    const updateMaxScroll = () => {
+        maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        scrollRatio = window.scrollY / maxScroll;
+    };
 
     const onPointerMove = (e: PointerEvent) => {
         pointer.tx = e.clientX / Math.max(window.innerWidth, 1);
@@ -33,32 +39,149 @@
     };
 
     const onScroll = () => {
-        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
         scrollRatio = window.scrollY / maxScroll;
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
+    updateMaxScroll();
+
+    const resizeObserver =
+        typeof ResizeObserver !== "undefined"
+            ? new ResizeObserver(() => {
+                  updateMaxScroll();
+              })
+            : null;
+    resizeObserver?.observe(document.documentElement);
 
     // ------------------------------------------------------------
     // Layer 1: WebGL Continuous Iridescent Liquid + Seamless Rounded Stained-Glass
+    // Optimized with a 2-pass offscreen FBO (1x half-res liquid pass + 3-tap texture prism lookup)
+    // and conditional fine-Voronoi skipping.
     // ------------------------------------------------------------
-    let glAnimId = 0;
+    let renderGLFrame: ((tSec: number) => void) | null = null;
+    let resizeGL: (() => void) | null = null;
 
     if (glCanvas) {
-        const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" });
+        const gl = glCanvas.getContext("webgl", {
+            alpha: false,
+            antialias: false,
+            depth: false,
+            stencil: false,
+            preserveDrawingBuffer: false,
+            powerPreference: "low-power",
+        });
+
         if (gl) {
             const vsSource = `
                 attribute vec2 a_pos;
+                varying vec2 v_uv;
                 void main() {
+                    v_uv = a_pos * 0.5 + 0.5;
                     gl_Position = vec4(a_pos, 0.0, 1.0);
                 }
             `;
 
-            const fsSource = `
+            // Pass 1: Render smooth iridescent liquid field into a padded half-res FBO
+            // Margin PAD = 0.08 keeps disp + prism lookups inside [0, 1] without edge clamping artifacts.
+            const liquidFsSource = `
                 precision mediump float;
-                uniform vec2 u_res;
+                varying vec2 v_uv;
+                uniform float u_aspect;
+                uniform float u_time;
+                uniform vec2 u_mouse;
+                uniform float u_scroll;
+
+                float hash(vec2 p) {
+                    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                }
+
+                float noise(vec2 p) {
+                    vec2 i = floor(p);
+                    vec2 f = fract(p);
+                    vec2 u = f * f * (3.0 - 2.0 * f);
+                    return mix(
+                        mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+                        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+                        u.y
+                    );
+                }
+
+                float fbm(vec2 p) {
+                    float v = 0.0;
+                    float a = 0.5;
+                    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+                    for (int i = 0; i < 4; i++) {
+                        v += a * noise(p);
+                        p = rot * p * 2.02 + vec2(1.7, 9.2);
+                        a *= 0.5;
+                    }
+                    return v;
+                }
+
+                vec3 iridescence(float t) {
+                    vec3 a = vec3(0.92, 0.86, 0.93);
+                    vec3 b = vec3(0.24, 0.22, 0.24);
+                    vec3 d = vec3(0.08, 0.34, 0.62);
+                    return a + b * cos(6.28318 * (t + d));
+                }
+
+                void main() {
+                    // Map FBO UV [0, 1] to padded screen UV [-0.08, 1.08]
+                    vec2 uv = v_uv * 1.16 - 0.08;
+                    float t = u_time * 0.14;
+                    vec2 mOff = (u_mouse - 0.5) * 0.18;
+                    vec2 p = (uv - 0.5) * vec2(u_aspect, 1.0);
+
+                    vec2 q = vec2(
+                        fbm(p * 1.9 + vec2(t * 0.7, -t * 0.4) + mOff),
+                        fbm(p * 1.9 + vec2(-t * 0.5, t * 0.6) + vec2(5.2, 1.3))
+                    );
+
+                    vec2 r = vec2(
+                        fbm(p * 2.4 + 2.1 * q + vec2(1.7, 9.2) + vec2(0.0, u_scroll * 0.65) + t * 0.35),
+                        fbm(p * 2.4 + 2.1 * q + vec2(8.3, 2.8) - t * 0.28)
+                    );
+
+                    float f = fbm(p * 2.1 + 1.85 * r);
+
+                    vec3 pastelPink = vec3(0.965, 0.725, 0.855);
+                    vec3 milkyWhite = vec3(0.988, 0.955, 0.985);
+                    vec3 skyBlue    = vec3(0.245, 0.645, 0.885);
+                    vec3 warmGold   = vec3(0.985, 0.835, 0.385);
+                    vec3 mintGlow   = vec3(0.675, 0.925, 0.835);
+
+                    float skyMask = smoothstep(0.18, 0.92, uv.x * 0.62 + uv.y * 0.58 + (r.x - 0.5) * 0.36);
+                    float bottomWhiteMask = smoothstep(0.05, 0.75, (1.0 - uv.y) * 0.7 + uv.x * 0.35);
+
+                    vec3 baseCol = mix(pastelPink, skyBlue, skyMask * 0.78);
+                    baseCol = mix(baseCol, milkyWhite, bottomWhiteMask * 0.68);
+
+                    float chromeZone = smoothstep(0.95, 0.12, uv.x * 0.85 + (uv.y - 0.45) * 0.25)
+                                     + smoothstep(0.6, 0.95, uv.y) * 0.35;
+                    chromeZone = clamp(chromeZone, 0.0, 1.0);
+
+                    float ripple = sin(f * 14.0 + r.y * 5.0 - t * 2.2) * 0.5 + 0.5;
+                    float sheen = ripple * ripple * ripple;
+
+                    vec3 irid = iridescence(f * 1.7 + r.x * 0.8 + t * 0.35);
+                    vec3 liquidCol = mix(irid, warmGold, smoothstep(0.62, 0.95, r.x * ripple) * 0.45);
+                    liquidCol = mix(liquidCol, mintGlow, smoothstep(0.65, 0.96, r.y * (1.0 - ripple)) * 0.35);
+
+                    vec3 col = mix(baseCol, liquidCol, chromeZone * 0.52);
+                    col += vec3(1.0, 0.98, 1.0) * sheen * chromeZone * 0.18;
+                    col = mix(col, milkyWhite, 0.22);
+
+                    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+                }
+            `;
+
+            // Pass 2: Stained-glass Voronoi refraction, chromatic prism lookup from FBO, seams & glint
+            const compositeFsSource = `
+                precision mediump float;
+                varying vec2 v_uv;
+                uniform sampler2D u_liquidTex;
+                uniform float u_aspect;
                 uniform float u_time;
                 uniform vec2 u_mouse;
                 uniform float u_scroll;
@@ -96,41 +219,44 @@
                 }
 
                 // Rounded Voronoi cell returning (edgeDist, cellRandX, cellRandY, distToCenter)
-                vec4 roundedVoronoi(vec2 x, float seedOffset, float roundness) {
+                vec4 roundedVoronoi(vec2 x, float seedOffset, float roundness, float timePhase) {
                     vec2 n = floor(x);
                     vec2 f = fract(x);
 
                     float f1 = 8.0;
                     float f2 = 8.0;
-                    vec2 bestCell = vec2(0.0);
+                    vec2 bestRand = vec2(0.0);
                     vec2 blendedRand = vec2(0.0);
                     float weightSum = 0.0;
+                    float invNegRound = -1.0 / max(0.05, roundness);
+                    vec2 nSeed1 = n + seedOffset;
+                    vec2 nSeed2 = n + seedOffset * 1.37;
 
                     for (int j = -1; j <= 1; j++) {
                         for (int i = -1; i <= 1; i++) {
                             vec2 g = vec2(float(i), float(j));
-                            vec2 o = hash2(n + g + seedOffset);
-                            o = 0.5 + 0.36 * sin(o * 6.28318 + u_time * 0.14);
-                            vec2 r = g + o - f;
-                            float d = length(r);
+                            vec2 o = hash2(nSeed1 + g);
+                            o = 0.5 + 0.36 * sin(o * 6.28318 + timePhase);
+                            float d = length(g + o - f);
+                            vec2 cellH = hash2(nSeed2 + g);
 
                             if (d < f1) {
                                 f2 = f1;
                                 f1 = d;
-                                bestCell = n + g;
+                                bestRand = cellH;
                             } else if (d < f2) {
                                 f2 = d;
                             }
 
-                            float w = exp(-d / max(0.05, roundness));
-                            blendedRand += hash2(n + g + seedOffset * 1.37) * w;
+                            float w = exp(d * invNegRound);
+                            blendedRand += cellH * w;
                             weightSum += w;
                         }
                     }
 
                     float edge = f2 - f1;
                     vec2 cellRand = mix(
-                        hash2(bestCell + seedOffset * 1.37),
+                        bestRand,
                         blendedRand / max(weightSum, 0.0001),
                         clamp(roundness * 3.0, 0.0, 1.0)
                     );
@@ -140,9 +266,8 @@
                 vec3 iridescence(float t) {
                     vec3 a = vec3(0.92, 0.86, 0.93);
                     vec3 b = vec3(0.24, 0.22, 0.24);
-                    vec3 c = vec3(1.0, 1.0, 1.0);
                     vec3 d = vec3(0.08, 0.34, 0.62);
-                    return a + b * cos(6.28318 * (c * t + d));
+                    return a + b * cos(6.28318 * (t + d));
                 }
 
                 // Stained-glass translucent pastel tint per glass piece
@@ -161,53 +286,9 @@
                     return mix(gold, pink, (p - 0.8) * 5.0);
                 }
 
-                vec3 sampleLiquid(vec2 uv, float aspect, float t, vec2 mOff) {
-                    vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
-
-                    vec2 q = vec2(
-                        fbm(p * 1.9 + vec2(t * 0.7, -t * 0.4) + mOff),
-                        fbm(p * 1.9 + vec2(-t * 0.5, t * 0.6) + vec2(5.2, 1.3))
-                    );
-
-                    vec2 r = vec2(
-                        fbm(p * 2.4 + 2.1 * q + vec2(1.7, 9.2) + vec2(0.0, u_scroll * 0.65) + t * 0.35),
-                        fbm(p * 2.4 + 2.1 * q + vec2(8.3, 2.8) - t * 0.28)
-                    );
-
-                    float f = fbm(p * 2.1 + 1.85 * r);
-
-                    vec3 pastelPink = vec3(0.965, 0.725, 0.855);
-                    vec3 milkyWhite = vec3(0.988, 0.955, 0.985);
-                    vec3 skyBlue    = vec3(0.245, 0.645, 0.885);
-                    vec3 warmGold   = vec3(0.985, 0.835, 0.385);
-                    vec3 mintGlow   = vec3(0.675, 0.925, 0.835);
-
-                    float skyMask = smoothstep(0.18, 0.92, uv.x * 0.62 + uv.y * 0.58 + (r.x - 0.5) * 0.36);
-                    float bottomWhiteMask = smoothstep(0.05, 0.75, (1.0 - uv.y) * 0.7 + uv.x * 0.35);
-
-                    vec3 baseCol = mix(pastelPink, skyBlue, skyMask * 0.78);
-                    baseCol = mix(baseCol, milkyWhite, bottomWhiteMask * 0.68);
-
-                    float chromeZone = smoothstep(0.95, 0.12, uv.x * 0.85 + (uv.y - 0.45) * 0.25)
-                                     + smoothstep(0.6, 0.95, uv.y) * 0.35;
-                    chromeZone = clamp(chromeZone, 0.0, 1.0);
-
-                    float ripple = sin(f * 14.0 + r.y * 5.0 - t * 2.2) * 0.5 + 0.5;
-                    float sheen = pow(ripple, 3.0);
-
-                    vec3 irid = iridescence(f * 1.7 + r.x * 0.8 + t * 0.35);
-                    vec3 liquidCol = mix(irid, warmGold, smoothstep(0.62, 0.95, r.x * ripple) * 0.45);
-                    liquidCol = mix(liquidCol, mintGlow, smoothstep(0.65, 0.96, r.y * (1.0 - ripple)) * 0.35);
-
-                    vec3 col = mix(baseCol, liquidCol, chromeZone * 0.52);
-                    col += vec3(1.0, 0.98, 1.0) * sheen * chromeZone * 0.18;
-                    return mix(col, milkyWhite, 0.22);
-                }
-
                 void main() {
-                    vec2 uv = gl_FragCoord.xy / u_res.xy;
-                    float aspect = u_res.x / max(u_res.y, 1.0);
-                    vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+                    vec2 uv = v_uv;
+                    vec2 p = (uv - 0.5) * vec2(u_aspect, 1.0);
                     float t = u_time * 0.14;
                     vec2 mOff = (u_mouse - 0.5) * 0.18;
 
@@ -230,20 +311,23 @@
                     // Multi-scale stained-glass hierarchy (3 nested organic layers, fixed seamless seed):
                     // 1. Primary large stained-glass panels
                     mat2 rot1 = mat2(0.866, 0.5, -0.5, 0.866);
-                    vec4 vMacro = roundedVoronoi(baseCoord * 3.4, 3.1, roundness);
+                    vec4 vMacro = roundedVoronoi(baseCoord * 3.4, 3.1, roundness, t);
 
                     // 2. Secondary subdivided shards rotated and perturbed by primary cell ID
                     vec2 midCoord = rot1 * (baseCoord * 7.2 + (vMacro.yz - 0.5) * 0.85);
-                    vec4 vMid = roundedVoronoi(midCoord, 20.4, roundness * 0.9);
-
-                    // 3. Fine mosaic / jewel-like stained-glass cuts inside selected panels
-                    mat2 rot2 = mat2(0.6, -0.8, 0.8, 0.6);
-                    vec2 fineCoord = rot2 * (baseCoord * 13.8 + (vMid.yz - 0.5) * 1.15);
-                    vec4 vFine = roundedVoronoi(fineCoord, 45.7, roundness * 0.85);
+                    vec4 vMid = roundedVoronoi(midCoord, 20.4, roundness * 0.9, t);
 
                     // Selective subdivision so large, medium, and fine stained-glass pieces interlock naturally
                     float midSubMask = smoothstep(0.18, 0.45, vMacro.y);
                     float fineSubMask = smoothstep(0.4, 0.68, fract(vMacro.z + vMid.y)) * (0.4 + 0.6 * glassStrength);
+
+                    // 3. Fine mosaic / jewel-like stained-glass cuts (skipped completely when fineSubMask == 0)
+                    vec4 vFine = vec4(1.0, 0.5, 0.5, 1.0);
+                    if (fineSubMask > 0.001) {
+                        mat2 rot2 = mat2(0.6, -0.8, 0.8, 0.6);
+                        vec2 fineCoord = rot2 * (baseCoord * 13.8 + (vMid.yz - 0.5) * 1.15);
+                        vFine = roundedVoronoi(fineCoord, 45.7, roundness * 0.85, t);
+                    }
 
                     vec2 combinedTilt = (vMacro.yz - 0.5) * 0.9
                                       + (vMid.yz - 0.5) * 0.75 * midSubMask
@@ -254,14 +338,18 @@
                     vec2 liquidMixOffset = flowWarp * melt * 0.04;
                     vec2 disp = combinedTilt * (0.01 + glassStrength * 0.028) + liquidMixOffset;
 
-                    // Subtle prism color split across stained-glass panes
+                    // Subtle prism color split across stained-glass panes via 3 cheap texture taps
                     vec2 prismDir = normalize(combinedTilt + flowWarp * 0.5 + vec2(0.0001));
                     vec2 prism = prismDir * (0.0018 + glassStrength * 0.0055);
 
-                    vec3 colR = sampleLiquid(uv + disp + prism, aspect, t, mOff);
-                    vec3 colG = sampleLiquid(uv + disp, aspect, t, mOff);
-                    vec3 colB = sampleLiquid(uv + disp - prism, aspect, t, mOff);
-                    vec3 col = vec3(colR.r, colG.g, colB.b);
+                    const float invSpan = 1.0 / 1.16;
+                    vec2 baseSample = (uv + disp + 0.08) * invSpan;
+                    vec2 prismSample = prism * invSpan;
+                    vec3 col = vec3(
+                        texture2D(u_liquidTex, baseSample + prismSample).r,
+                        texture2D(u_liquidTex, baseSample).g,
+                        texture2D(u_liquidTex, baseSample - prismSample).b
+                    );
 
                     // Soft stained-glass translucent tint per piece, melting into background water
                     vec3 paneTint = stainedTint(pieceId);
@@ -274,7 +362,7 @@
 
                     float edgeMacro = 1.0 - smoothstep(0.0, wMacro, vMacro.x);
                     float edgeMid   = (1.0 - smoothstep(0.0, wMid, vMid.x)) * midSubMask;
-                    float edgeFine  = (1.0 - smoothstep(0.0, wFine, vFine.x)) * fineSubMask;
+                    float edgeFine  = fineSubMask > 0.001 ? (1.0 - smoothstep(0.0, wFine, vFine.x)) * fineSubMask : 0.0;
 
                     float combinedEdge = max(edgeMacro, max(edgeMid * 0.82, edgeFine * 0.62));
 
@@ -307,62 +395,115 @@
                 return shader;
             };
 
-            const vs = compile(gl.VERTEX_SHADER, vsSource);
-            const fs = compile(gl.FRAGMENT_SHADER, fsSource);
-            if (vs && fs) {
+            const linkProgram = (vs: WebGLShader, fs: WebGLShader) => {
                 const prog = gl.createProgram();
-                if (prog) {
-                    gl.attachShader(prog, vs);
-                    gl.attachShader(prog, fs);
-                    gl.linkProgram(prog);
-                    if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-                        gl.useProgram(prog);
+                if (!prog) return null;
+                gl.attachShader(prog, vs);
+                gl.attachShader(prog, fs);
+                gl.linkProgram(prog);
+                if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+                    gl.deleteProgram(prog);
+                    return null;
+                }
+                return prog;
+            };
 
-                        const buf = gl.createBuffer();
-                        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-                        gl.bufferData(
-                            gl.ARRAY_BUFFER,
-                            new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-                            gl.STATIC_DRAW
-                        );
+            const vs = compile(gl.VERTEX_SHADER, vsSource);
+            const liquidFs = compile(gl.FRAGMENT_SHADER, liquidFsSource);
+            const compositeFs = compile(gl.FRAGMENT_SHADER, compositeFsSource);
 
-                        const aPos = gl.getAttribLocation(prog, "a_pos");
-                        gl.enableVertexAttribArray(aPos);
-                        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+            if (vs && liquidFs && compositeFs) {
+                const liquidProg = linkProgram(vs, liquidFs);
+                const compositeProg = linkProgram(vs, compositeFs);
 
-                        const uRes = gl.getUniformLocation(prog, "u_res");
-                        const uTime = gl.getUniformLocation(prog, "u_time");
-                        const uMouse = gl.getUniformLocation(prog, "u_mouse");
-                        const uScroll = gl.getUniformLocation(prog, "u_scroll");
+                if (liquidProg && compositeProg) {
+                    // Single oversized fullscreen triangle (avoids diagonal 2x2 quad overdraw)
+                    const buf = gl.createBuffer();
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
 
-                        const resizeGL = () => {
-                            const scale = Math.min(window.devicePixelRatio || 1, 1.35) * 0.7;
-                            const w = Math.max(1, Math.floor(window.innerWidth * scale));
-                            const h = Math.max(1, Math.floor(window.innerHeight * scale));
-                            glCanvas.width = w;
-                            glCanvas.height = h;
-                            gl.viewport(0, 0, w, h);
-                        };
-
-                        resizeGL();
-                        window.addEventListener("resize", resizeGL);
-
-                        const renderGL = (now: number) => {
-                            pointer.x += (pointer.tx - pointer.x) * 0.035;
-                            pointer.y += (pointer.ty - pointer.y) * 0.035;
-                            smoothScroll += (scrollRatio - smoothScroll) * 0.05;
-
-                            gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
-                            gl.uniform1f(uTime, now * 0.001);
-                            gl.uniform2f(uMouse, pointer.x, pointer.y);
-                            gl.uniform1f(uScroll, smoothScroll);
-                            gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-                            glAnimId = requestAnimationFrame(renderGL);
-                        };
-
-                        glAnimId = requestAnimationFrame(renderGL);
+                    const aPosLiquid = gl.getAttribLocation(liquidProg, "a_pos");
+                    const aPosComposite = gl.getAttribLocation(compositeProg, "a_pos");
+                    gl.enableVertexAttribArray(aPosLiquid);
+                    gl.vertexAttribPointer(aPosLiquid, 2, gl.FLOAT, false, 0, 0);
+                    if (aPosComposite !== aPosLiquid && aPosComposite >= 0) {
+                        gl.enableVertexAttribArray(aPosComposite);
+                        gl.vertexAttribPointer(aPosComposite, 2, gl.FLOAT, false, 0, 0);
                     }
+
+                    const uLiquidAspect = gl.getUniformLocation(liquidProg, "u_aspect");
+                    const uLiquidTime = gl.getUniformLocation(liquidProg, "u_time");
+                    const uLiquidMouse = gl.getUniformLocation(liquidProg, "u_mouse");
+                    const uLiquidScroll = gl.getUniformLocation(liquidProg, "u_scroll");
+
+                    const uCompTex = gl.getUniformLocation(compositeProg, "u_liquidTex");
+                    const uCompAspect = gl.getUniformLocation(compositeProg, "u_aspect");
+                    const uCompTime = gl.getUniformLocation(compositeProg, "u_time");
+                    const uCompMouse = gl.getUniformLocation(compositeProg, "u_mouse");
+                    const uCompScroll = gl.getUniformLocation(compositeProg, "u_scroll");
+
+                    const liquidTex = gl.createTexture();
+                    const liquidFbo = gl.createFramebuffer();
+
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, liquidTex);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+                    gl.useProgram(compositeProg);
+                    gl.uniform1i(uCompTex, 0);
+
+                    let mainW = 1;
+                    let mainH = 1;
+                    let fboW = 1;
+                    let fboH = 1;
+                    let aspect = 1;
+
+                    resizeGL = () => {
+                        const scale = Math.min(window.devicePixelRatio || 1, 1.35) * 0.7;
+                        mainW = Math.max(1, Math.floor(window.innerWidth * scale));
+                        mainH = Math.max(1, Math.floor(window.innerHeight * scale));
+                        aspect = mainW / Math.max(mainH, 1);
+
+                        glCanvas.width = mainW;
+                        glCanvas.height = mainH;
+
+                        fboW = Math.max(1, Math.floor(mainW * 0.5));
+                        fboH = Math.max(1, Math.floor(mainH * 0.5));
+
+                        gl.bindTexture(gl.TEXTURE_2D, liquidTex);
+                        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fboW, fboH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, liquidFbo);
+                        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, liquidTex, 0);
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                    };
+
+                    resizeGL();
+
+                    renderGLFrame = (tSec: number) => {
+                        // Pass 1: Half-res liquid into FBO
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, liquidFbo);
+                        gl.viewport(0, 0, fboW, fboH);
+                        gl.useProgram(liquidProg);
+                        gl.uniform1f(uLiquidAspect, aspect);
+                        gl.uniform1f(uLiquidTime, tSec);
+                        gl.uniform2f(uLiquidMouse, pointer.x, pointer.y);
+                        gl.uniform1f(uLiquidScroll, smoothScroll);
+                        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+                        // Pass 2: Full-res stained-glass composite to screen
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                        gl.viewport(0, 0, mainW, mainH);
+                        gl.useProgram(compositeProg);
+                        gl.uniform1f(uCompAspect, aspect);
+                        gl.uniform1f(uCompTime, tSec);
+                        gl.uniform2f(uCompMouse, pointer.x, pointer.y);
+                        gl.uniform1f(uCompScroll, smoothScroll);
+                        gl.drawArrays(gl.TRIANGLES, 0, 3);
+                    };
                 }
             }
         }
@@ -370,14 +511,25 @@
 
     // ------------------------------------------------------------
     // Layer 2: 2D Canvas Floating 3D-extruded golden/iridescent "F L O W" glyphs
+    // Optimized with per-glyph offscreen sprite caching (re-rasterized only when
+    // quantized hue shifts by >= 1 deg) + off-screen culling.
     // ------------------------------------------------------------
-    let floatAnimId = 0;
+    let renderFloatFrame: ((tSec: number, dt: number) => void) | null = null;
+    let resizeFloat: (() => void) | null = null;
+
     if (floatCanvas) {
         const ctx = floatCanvas.getContext("2d");
         if (ctx) {
             let width = 0;
             let height = 0;
             let dpr = 1;
+
+            interface ExtrudeLayer {
+                ox: number;
+                oy: number;
+                baseHue: number;
+                lightness: number;
+            }
 
             interface FloatingGlyph {
                 char: string;
@@ -390,13 +542,40 @@
                 vAngle: number;
                 depth: number;
                 phase: number;
-                extrude: number;
+                extrudeAlphaStr: string;
+                extrudeLayers: ExtrudeLayer[];
+                cacheCanvas: HTMLCanvasElement;
+                cacheCtx: CanvasRenderingContext2D;
+                cacheSize: number;
+                halfCache: number;
+                faceGrad: CanvasGradient;
+                lastHueShift: number;
             }
 
             const chars = ["F", "L", "O", "W", "O", "F", "L", "W", "10"];
             let glyphs: FloatingGlyph[] = [];
 
-            const buildGlyphs = () => {
+            const updateGlyphCache = (g: FloatingGlyph, hueShift: number) => {
+                const c = g.cacheCtx;
+                c.clearRect(0, 0, g.cacheSize, g.cacheSize);
+                c.save();
+                c.translate(g.halfCache, g.halfCache);
+
+                const layers = g.extrudeLayers;
+                const alphaStr = g.extrudeAlphaStr;
+                for (let i = 0; i < layers.length; i++) {
+                    const layer = layers[i];
+                    c.fillStyle = `hsla(${layer.baseHue + hueShift}, 82%, ${layer.lightness}%, ${alphaStr})`;
+                    c.fillText(g.char, layer.ox, layer.oy);
+                }
+
+                c.fillStyle = g.faceGrad;
+                c.fillText(g.char, 0, 0);
+                c.restore();
+                g.lastHueShift = hueShift;
+            };
+
+            resizeFloat = () => {
                 dpr = Math.min(window.devicePixelRatio || 1, 2);
                 width = window.innerWidth;
                 height = window.innerHeight;
@@ -409,37 +588,74 @@
                 glyphs = [];
                 for (let i = 0; i < count; i++) {
                     const depth = 0.45 + (i % 5) * 0.14;
+                    const size = Math.round(minDim * (0.052 + depth * 0.05));
+                    const extrude = Math.round(6 + depth * 9);
+                    const baseAlpha = 0.2 + depth * 0.16;
+                    const char = chars[i % chars.length];
+
+                    // Allocate offscreen sprite canvas sized to fit character + extrusion
+                    const halfCache = Math.ceil(size * 0.95 + extrude * 1.35);
+                    const cacheSize = halfCache * 2;
+                    const cacheCanvas = document.createElement("canvas");
+                    cacheCanvas.width = Math.ceil(cacheSize * dpr);
+                    cacheCanvas.height = Math.ceil(cacheSize * dpr);
+                    const cacheCtx = cacheCanvas.getContext("2d");
+                    if (!cacheCtx) continue;
+
+                    cacheCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    cacheCtx.font = `700 ${size}px "Helvetica Neue", Arial, sans-serif`;
+                    cacheCtx.textAlign = "center";
+                    cacheCtx.textBaseline = "middle";
+
+                    const faceGrad = cacheCtx.createLinearGradient(-size * 0.4, -size * 0.4, size * 0.4, size * 0.4);
+                    faceGrad.addColorStop(0, `rgba(255, 250, 224, ${(baseAlpha + 0.16).toFixed(3)})`);
+                    faceGrad.addColorStop(0.55, `rgba(248, 206, 92, ${(baseAlpha + 0.1).toFixed(3)})`);
+                    faceGrad.addColorStop(1, `rgba(176, 232, 222, ${(baseAlpha + 0.08).toFixed(3)})`);
+
+                    const extrudeLayers: ExtrudeLayer[] = [];
+                    for (let s = extrude; s >= 1; s--) {
+                        const ratio = s / extrude;
+                        extrudeLayers.push({
+                            ox: s * 1.15,
+                            oy: s * 0.95,
+                            baseHue: Math.round((44 + ratio * 118) * 10) / 10,
+                            lightness: Math.round((66 + (1 - ratio) * 14) * 10) / 10,
+                        });
+                    }
+
                     glyphs.push({
-                        char: chars[i % chars.length],
+                        char,
                         x: ((i * 0.29 + 0.11) % 1.0) * width,
                         y: ((i * 0.37 + 0.07) % 1.0) * height,
                         vx: (i % 2 === 0 ? 1 : -1) * (6 + (i % 4) * 3) * depth,
                         vy: -(5 + (i % 3) * 3.5) * depth,
-                        size: Math.round(minDim * (0.052 + depth * 0.05)),
+                        size,
                         angle: ((i * 38) % 360) * (Math.PI / 180),
                         vAngle: (i % 2 === 0 ? 1 : -1) * (0.08 + (i % 3) * 0.04),
                         depth,
                         phase: i * 1.15,
-                        extrude: Math.round(6 + depth * 9),
+                        extrudeAlphaStr: (baseAlpha * 0.35).toFixed(3),
+                        extrudeLayers,
+                        cacheCanvas,
+                        cacheCtx,
+                        cacheSize,
+                        halfCache,
+                        faceGrad,
+                        lastHueShift: Number.NaN,
                     });
                 }
             };
 
-            buildGlyphs();
-            window.addEventListener("resize", buildGlyphs);
+            resizeFloat();
 
-            let lastTime = 0;
-            const renderFloat = (now: number) => {
-                const dt = lastTime ? Math.min(0.05, (now - lastTime) * 0.001) : 0.016;
-                lastTime = now;
-                const t = now * 0.001;
-
+            renderFloatFrame = (tSec: number, dt: number) => {
                 ctx.clearRect(0, 0, width, height);
 
                 const px = (pointer.x - 0.5) * 36;
                 const py = (0.5 - pointer.y) * 28;
 
-                for (const g of glyphs) {
+                for (let i = 0; i < glyphs.length; i++) {
+                    const g = glyphs[i];
                     g.x += g.vx * dt;
                     g.y += g.vy * dt;
                     g.angle += g.vAngle * dt;
@@ -454,46 +670,98 @@
                     const drawY =
                         g.y +
                         py * g.depth +
-                        Math.sin(t * 0.8 + g.phase) * 10 * g.depth -
+                        Math.sin(tSec * 0.8 + g.phase) * 10 * g.depth -
                         smoothScroll * 120 * g.depth;
+
+                    // Cull sprites completely outside viewport
+                    const bound = g.halfCache * 1.42;
+                    if (drawX < -bound || drawX > width + bound || drawY < -bound || drawY > height + bound) {
+                        continue;
+                    }
+
+                    const hueShift = Math.round(Math.sin(tSec * 0.6 + g.phase) * 18);
+                    if (hueShift !== g.lastHueShift) {
+                        updateGlyphCache(g, hueShift);
+                    }
 
                     ctx.save();
                     ctx.translate(drawX, drawY);
                     ctx.rotate(g.angle);
-                    ctx.font = `700 ${g.size}px "Helvetica Neue", Arial, sans-serif`;
-                    ctx.textAlign = "center";
-                    ctx.textBaseline = "middle";
-
-                    const baseAlpha = 0.2 + g.depth * 0.16;
-                    const steps = g.extrude;
-                    for (let s = steps; s >= 1; s--) {
-                        const ratio = s / steps;
-                        const hue = 44 + ratio * 118 + Math.sin(t * 0.6 + g.phase) * 18;
-                        ctx.fillStyle = `hsla(${hue}, 82%, ${66 + (1 - ratio) * 14}%, ${(baseAlpha * 0.35).toFixed(3)})`;
-                        ctx.fillText(g.char, s * 1.15, s * 0.95);
-                    }
-
-                    const faceGrad = ctx.createLinearGradient(-g.size * 0.4, -g.size * 0.4, g.size * 0.4, g.size * 0.4);
-                    faceGrad.addColorStop(0, `rgba(255, 250, 224, ${(baseAlpha + 0.16).toFixed(3)})`);
-                    faceGrad.addColorStop(0.55, `rgba(248, 206, 92, ${(baseAlpha + 0.1).toFixed(3)})`);
-                    faceGrad.addColorStop(1, `rgba(176, 232, 222, ${(baseAlpha + 0.08).toFixed(3)})`);
-                    ctx.fillStyle = faceGrad;
-                    ctx.fillText(g.char, 0, 0);
-
+                    ctx.drawImage(g.cacheCanvas, -g.halfCache, -g.halfCache, g.cacheSize, g.cacheSize);
                     ctx.restore();
                 }
-
-                floatAnimId = requestAnimationFrame(renderFloat);
             };
-
-            floatAnimId = requestAnimationFrame(renderFloat);
         }
     }
 
-    window.addEventListener("beforeunload", () => {
-        cancelAnimationFrame(glAnimId);
-        cancelAnimationFrame(floatAnimId);
+    // ------------------------------------------------------------
+    // Unified Animation Loop + Resize Throttling + Visibility Pause
+    // ------------------------------------------------------------
+    let animId = 0;
+    let lastTime = 0;
+
+    const tick = (now: number) => {
+        const dt = lastTime ? Math.min(0.05, (now - lastTime) * 0.001) : 0.016;
+        lastTime = now;
+        const tSec = now * 0.001;
+
+        pointer.x += (pointer.tx - pointer.x) * 0.035;
+        pointer.y += (pointer.ty - pointer.y) * 0.035;
+        smoothScroll += (scrollRatio - smoothScroll) * 0.05;
+
+        renderGLFrame?.(tSec);
+        renderFloatFrame?.(tSec, dt);
+
+        animId = requestAnimationFrame(tick);
+    };
+
+    const startLoop = () => {
+        if (!animId && !document.hidden) {
+            lastTime = 0;
+            animId = requestAnimationFrame(tick);
+        }
+    };
+
+    const stopLoop = () => {
+        if (animId) {
+            cancelAnimationFrame(animId);
+            animId = 0;
+        }
+    };
+
+    const onVisibilityChange = () => {
+        if (document.hidden) {
+            stopLoop();
+        } else {
+            startLoop();
+        }
+    };
+
+    let resizeRafId = 0;
+    const onResize = () => {
+        if (resizeRafId) return;
+        resizeRafId = requestAnimationFrame(() => {
+            resizeRafId = 0;
+            updateMaxScroll();
+            resizeGL?.();
+            resizeFloat?.();
+        });
+    };
+
+    window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    startLoop();
+
+    const cleanup = () => {
+        stopLoop();
+        if (resizeRafId) cancelAnimationFrame(resizeRafId);
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("scroll", onScroll);
-    });
+        window.removeEventListener("resize", onResize);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        resizeObserver?.disconnect();
+    };
+
+    window.addEventListener("pagehide", cleanup);
+    window.addEventListener("beforeunload", cleanup);
 </script>

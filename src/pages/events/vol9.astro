@@ -72,22 +72,15 @@ const colors: simplePalette = {
                 <Container>
                     <h2>Flyer</h2>
                     <div class="mx-5 flex flex-col items-center gap-3">
-                        <picture class="w-full max-w-lg">
-                            <source
-                                type="image/webp"
-                                srcset="/images/v9/flyer-sm.webp 512w, /images/v9/flyer.webp 1024w"
-                                sizes="(max-width: 560px) 100vw, 512px"
-                            />
-                            <img
-                                src="/images/v9/flyer.jpg"
-                                alt={`FLOW vol.${vol} フライヤー`}
-                                width="1413"
-                                height="2000"
-                                class="w-full h-auto rounded shadow-lg"
-                                loading="lazy"
-                                decoding="async"
-                            />
-                        </picture>
+                        <img
+                            src="/images/v9/flyer.jpg"
+                            alt={`FLOW vol.${vol} フライヤー`}
+                            width="1413"
+                            height="2000"
+                            class="w-full max-w-lg h-auto rounded shadow-lg"
+                            loading="lazy"
+                            decoding="async"
+                        />
                         <p class="text-sm opacity-80">
                             Flyer Design: Kimura Koya (<a
                                 href="https://x.com/kim___megane"

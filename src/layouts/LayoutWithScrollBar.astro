@@ -1,6 +1,5 @@
 ---
 import '@fontsource/source-sans-pro'
-import { string } from 'astro:schema';
 
 import { type simplePalette } from '../types';
 
@@ -23,6 +22,7 @@ const { title, desc, favicon, colors } = Astro.props;
 		<link rel="icon" type="image/svg+xml" href={favicon} />
 		<meta name="generator" content={Astro.generator} />
 		<title>{title}</title>
+		<slot name="head" />
 	</head>
 	<body>
 		<slot />
@@ -33,6 +33,7 @@ const { title, desc, favicon, colors } = Astro.props;
 	@font-face {
 		font-family: MaboroshiNoNijimi;
 		src: url('/fonts/Nijimi/nijimi.woff');
+		font-display: swap;
 	}
 </style>
 
