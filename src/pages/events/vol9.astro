@@ -31,6 +31,14 @@ const colors: simplePalette = {
     favicon="/favicon.ico"
     colors={colors}
 >
+    <link
+        slot="head"
+        rel="preload"
+        as="image"
+        type="image/webp"
+        href="/images/Flow_Logo_Large.webp"
+        fetchpriority="high"
+    />
     <HeadphoneBg />
 
     <main id="v9-main">
@@ -64,12 +72,22 @@ const colors: simplePalette = {
                 <Container>
                     <h2>Flyer</h2>
                     <div class="mx-5 flex flex-col items-center gap-3">
-                        <img
-                            src="/images/v9/flyer.jpg"
-                            alt={`FLOW vol.${vol} フライヤー`}
-                            class="w-full max-w-lg rounded shadow-lg"
-                            loading="lazy"
-                        />
+                        <picture class="w-full max-w-lg">
+                            <source
+                                type="image/webp"
+                                srcset="/images/v9/flyer-sm.webp 512w, /images/v9/flyer.webp 1024w"
+                                sizes="(max-width: 560px) 100vw, 512px"
+                            />
+                            <img
+                                src="/images/v9/flyer.jpg"
+                                alt={`FLOW vol.${vol} フライヤー`}
+                                width="1413"
+                                height="2000"
+                                class="w-full h-auto rounded shadow-lg"
+                                loading="lazy"
+                                decoding="async"
+                            />
+                        </picture>
                         <p class="text-sm opacity-80">
                             Flyer Design: Kimura Koya (<a
                                 href="https://x.com/kim___megane"
@@ -91,10 +109,39 @@ const colors: simplePalette = {
                                 https://x.com/flow_fellow/status/2004101215391740360
                             </a>
                         </blockquote>
-                        <script is:inline async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>
                     </div>
                 </Container>
             </section>
+            <script>
+                const reportSection = document.getElementById("report");
+                if (reportSection) {
+                    let loaded = false;
+                    const loadTwitterWidgets = () => {
+                        if (loaded) return;
+                        loaded = true;
+                        const s = document.createElement("script");
+                        s.src = "https://platform.twitter.com/widgets.js";
+                        s.async = true;
+                        s.charset = "utf-8";
+                        document.body.appendChild(s);
+                    };
+
+                    if ("IntersectionObserver" in window) {
+                        const observer = new IntersectionObserver(
+                            (entries) => {
+                                if (entries.some((e) => e.isIntersecting)) {
+                                    observer.disconnect();
+                                    loadTwitterWidgets();
+                                }
+                            },
+                            { rootMargin: "400px 0px" }
+                        );
+                        observer.observe(reportSection);
+                    } else {
+                        loadTwitterWidgets();
+                    }
+                }
+            </script>
 
             <section id="externalLinks" class="font-nijimi mt-12">
                 <Container>

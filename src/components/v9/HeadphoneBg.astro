@@ -8,62 +8,84 @@
         height: 100vh;
         z-index: 0;
         pointer-events: none;
+        contain: strict;
     }
 </style>
 
 <script>
     const canvas = document.getElementById("v9-headphone-bg") as HTMLCanvasElement | null;
     if (canvas) {
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext("2d", { alpha: true });
         if (ctx) {
-            interface Cell {
-                x: number;
-                y: number;
-                nx: number;
-                ny: number;
-                size: number;
-                isNavy: boolean;
-                baseAlpha: number;
-                phase: number;
-                introDelay: number;
-                wavePos: number;
+            // Precomputed rotation constants for -20 deg headphone tilt
+            const TILT_ANGLE = (-20 * Math.PI) / 180;
+            const TILT_COS = Math.cos(TILT_ANGLE);
+            const TILT_SIN = Math.sin(TILT_ANGLE);
+
+            // Precomputed RGB color lookup table (zero per-frame string allocation)
+            // Maps blueMix [0..1] -> rgb(0, round(11 + 27*mix), round(110 + 114*mix))
+            const COLOR_LUT_STEPS = 128;
+            const COLOR_LUT: string[] = new Array(COLOR_LUT_STEPS + 1);
+            for (let i = 0; i <= COLOR_LUT_STEPS; i++) {
+                const mix = i / COLOR_LUT_STEPS;
+                const g = Math.round(11 + 27 * mix);
+                const b = Math.round(110 + 114 * mix);
+                COLOR_LUT[i] = `rgb(0,${g},${b})`;
             }
 
-            let cells: Cell[] = [];
+            // Structure-of-Arrays buffers for cache-friendly, GC-free rendering
+            let cellCount = 0;
+            let cellX = new Float32Array(0);
+            let cellY = new Float32Array(0);
+            let cellBaseBlueMix = new Float32Array(0);
+            let cellBaseAlpha = new Float32Array(0);
+            let cellPhase = new Float32Array(0);
+            let cellIntroDelay = new Float32Array(0);
+            let cellWavePos = new Float32Array(0);
+
             let width = 0;
             let height = 0;
             let dpr = 1;
             let cellSize = 14;
+            let drawBaseSize = 13;
             let cx = 0;
             let cy = 0;
             let scale = 1;
             let startTime = 0;
+            let maxIntroEnd = 0;
 
             const pointer = { x: -9999, y: -9999, active: false };
+            let maxScroll = 1;
             let scrollRatio = 0;
+            let animId = 0;
+            let isRunning = false;
+
+            const updateMaxScroll = () => {
+                maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+                scrollRatio = window.scrollY / maxScroll;
+            };
 
             // Check whether normalized point (nx, ny) is inside the tilted headphone silhouette
             // Returns: 0 = outside, 1 = navy (outer/band/shadow), 2 = blue (inner/highlight)
             const getHeadphoneTone = (nx: number, ny: number): number => {
-                const angle = (-20 * Math.PI) / 180;
-                const cos = Math.cos(angle);
-                const sin = Math.sin(angle);
-                const rx = nx * cos - ny * sin;
-                const ry = nx * sin + ny * cos;
+                const rx = nx * TILT_COS - ny * TILT_SIN;
+                const ry = nx * TILT_SIN + ny * TILT_COS;
 
-                // 1. Headband arch
-                const bandCx = 0;
+                // 1. Headband arch (0.80^2 = 0.64, 0.93^2 = 0.8649, 1.04^2 = 1.0816)
                 const bandCy = 0.06;
-                const dxB = (rx - bandCx) / 0.38;
-                const dyB = (ry - bandCy) / 0.36;
-                const distB = Math.hypot(dxB, dyB);
-                if (ry <= bandCy + 0.06 && distB >= 0.80 && distB <= 1.04) {
-                    return distB > 0.93 ? 1 : 2;
+                if (ry <= bandCy + 0.06) {
+                    const dxB = rx / 0.38;
+                    const dyB = (ry - bandCy) / 0.36;
+                    const distBSq = dxB * dxB + dyB * dyB;
+                    if (distBSq >= 0.64 && distBSq <= 1.0816) {
+                        return distBSq > 0.8649 ? 1 : 2;
+                    }
                 }
 
                 // 2. Ear cup connectors
-                if (Math.abs(rx + 0.36) < 0.045 && ry >= -0.02 && ry <= 0.12) return 1;
-                if (Math.abs(rx - 0.36) < 0.045 && ry >= -0.02 && ry <= 0.12) return 1;
+                if (ry >= -0.02 && ry <= 0.12) {
+                    if (Math.abs(rx + 0.36) < 0.045 || Math.abs(rx - 0.36) < 0.045) return 1;
+                }
 
                 // 3. Left ear cup
                 const dxL = (rx + 0.34) / 0.115;
@@ -82,13 +104,15 @@
                 }
 
                 // 5. Inner cushion detail
-                const dxLi = (rx + 0.25) / 0.055;
-                const dyLi = (ry - 0.18) / 0.13;
-                if (dxLi * dxLi + dyLi * dyLi <= 1.0) return 1;
+                const dyI = (ry - 0.18) / 0.13;
+                const dyISq = dyI * dyI;
+                if (dyISq <= 1.0) {
+                    const dxLi = (rx + 0.25) / 0.055;
+                    if (dxLi * dxLi + dyISq <= 1.0) return 1;
 
-                const dxRi = (rx - 0.25) / 0.055;
-                const dyRi = (ry - 0.18) / 0.13;
-                if (dxRi * dxRi + dyRi * dyRi <= 1.0) return 1;
+                    const dxRi = (rx - 0.25) / 0.055;
+                    if (dxRi * dxRi + dyISq <= 1.0) return 1;
+                }
 
                 return 0;
             };
@@ -101,51 +125,81 @@
                 canvas.height = Math.floor(height * dpr);
                 ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-                cells = [];
                 const minDim = Math.min(width, height);
                 cellSize = Math.max(10, Math.round(minDim / 42));
+                drawBaseSize = cellSize - 1;
                 scale = minDim * 0.95;
+                const invScale = 1 / scale;
                 cx = width * 0.5;
                 cy = height * 0.5;
 
                 const cols = Math.ceil(width / cellSize);
                 const rows = Math.ceil(height / cellSize);
+                const halfCell = cellSize * 0.5;
+
+                // First pass: collect matching cells into temporary arrays
+                const tmpX: number[] = [];
+                const tmpY: number[] = [];
+                const tmpBlueMix: number[] = [];
+                const tmpAlpha: number[] = [];
+                const tmpPhase: number[] = [];
+                const tmpIntroDelay: number[] = [];
+                const tmpWavePos: number[] = [];
+                let maxDelay = 0;
 
                 for (let row = 0; row < rows; row++) {
+                    const py = row * cellSize;
+                    const ny = (py + halfCell - cy) * invScale;
+                    const baseIntro = (0.5 - ny) * 0.65;
+                    const nyWave = ny * 2.0;
+
                     for (let col = 0; col < cols; col++) {
                         const px = col * cellSize;
-                        const py = row * cellSize;
-                        const nx = (px + cellSize * 0.5 - cx) / scale;
-                        const ny = (py + cellSize * 0.5 - cy) / scale;
+                        const nx = (px + halfCell - cx) * invScale;
 
                         const tone = getHeadphoneTone(nx, ny);
                         if (tone > 0) {
                             const isNavy = tone === 1 || Math.random() < 0.22;
-                            // Distance from bottom-left to top-right for flowing wave
-                            const wavePos = (nx + 0.5) * 3.2 - ny * 2.0;
-                            // Intro delay: builds up smoothly from bottom to top with slight randomness
-                            const introDelay = Math.max(0, (0.5 - ny) * 0.65) + Math.random() * 0.35;
-                            cells.push({
-                                x: px,
-                                y: py,
-                                nx,
-                                ny,
-                                size: cellSize - 1,
-                                isNavy,
-                                baseAlpha: isNavy
+                            const wavePos = (nx + 0.5) * 3.2 - nyWave;
+                            const introDelay = (baseIntro > 0 ? baseIntro : 0) + Math.random() * 0.35;
+                            if (introDelay > maxDelay) maxDelay = introDelay;
+
+                            tmpX.push(px);
+                            tmpY.push(py);
+                            tmpBlueMix.push(isNavy ? 0.15 : 0.75);
+                            tmpAlpha.push(
+                                isNavy
                                     ? 0.30 + Math.random() * 0.09
-                                    : 0.25 + Math.random() * 0.09,
-                                phase: Math.random() * Math.PI * 2,
-                                introDelay,
-                                wavePos,
-                            });
+                                    : 0.25 + Math.random() * 0.09
+                            );
+                            tmpPhase.push(Math.random() * Math.PI * 2);
+                            tmpIntroDelay.push(introDelay);
+                            tmpWavePos.push(wavePos);
                         }
                     }
                 }
+
+                cellCount = tmpX.length;
+                cellX = Float32Array.from(tmpX);
+                cellY = Float32Array.from(tmpY);
+                cellBaseBlueMix = Float32Array.from(tmpBlueMix);
+                cellBaseAlpha = Float32Array.from(tmpAlpha);
+                cellPhase = Float32Array.from(tmpPhase);
+                cellIntroDelay = Float32Array.from(tmpIntroDelay);
+                cellWavePos = Float32Array.from(tmpWavePos);
+                maxIntroEnd = maxDelay + 0.35;
+
+                updateMaxScroll();
             };
 
-            let animId = 0;
+            const POINTER_RADIUS = 140;
+            const POINTER_RADIUS_SQ = POINTER_RADIUS * POINTER_RADIUS;
+            const INV_POINTER_RADIUS = 1 / POINTER_RADIUS;
+            const INV_INTRO_DURATION = 1 / 0.35;
+
             const render = (time: number) => {
+                if (!isRunning) return;
+
                 if (!startTime) startTime = time;
                 const elapsed = (time - startTime) * 0.001;
 
@@ -154,7 +208,12 @@
                 // Gentle floating & rhythm pulse of the whole headphone
                 const floatY = Math.sin(elapsed * 1.4) * 10;
                 const swayAngle = Math.sin(elapsed * 0.8) * 0.035 + scrollRatio * 0.14;
-                const beatScale = 1 + Math.pow(Math.max(0, Math.sin(elapsed * 2.8)), 4) * 0.025;
+                const sBeat = Math.sin(elapsed * 2.8);
+                let beatScale = 1;
+                if (sBeat > 0) {
+                    const s2 = sBeat * sBeat;
+                    beatScale = 1 + s2 * s2 * 0.025;
+                }
 
                 ctx.save();
                 ctx.translate(cx, cy + floatY);
@@ -162,53 +221,102 @@
                 ctx.scale(beatScale, beatScale);
                 ctx.translate(-cx, -cy);
 
-                for (let i = 0; i < cells.length; i++) {
-                    const c = cells[i];
+                const t26 = elapsed * 2.6;
+                const t20 = elapsed * 2.0;
+                const introDone = elapsed >= maxIntroEnd;
+                const ptrActive = pointer.active;
+                const ptrX = pointer.x;
+                const ptrY = pointer.y;
+                const baseSize = drawBaseSize;
+                let lastColorIdx = -1;
 
-                    // Intro pop-in progress (0 -> 1)
-                    const introT = Math.min(1, Math.max(0, (elapsed - c.introDelay) / 0.35));
-                    if (introT <= 0) continue;
-                    // Ease out back-like pop
-                    const introScale = introT < 1 ? 0.3 + 0.7 * (1 - Math.pow(1 - introT, 3)) : 1;
+                for (let i = 0; i < cellCount; i++) {
+                    let introT = 1;
+                    let drawSize = baseSize;
+                    let pad = 0;
+
+                    if (!introDone) {
+                        const rawT = (elapsed - cellIntroDelay[i]) * INV_INTRO_DURATION;
+                        if (rawT <= 0) continue;
+                        if (rawT < 1) {
+                            introT = rawT;
+                            const inv = 1 - rawT;
+                            const introScale = 0.3 + 0.7 * (1 - inv * inv * inv);
+                            drawSize = baseSize * introScale;
+                            pad = (baseSize - drawSize) * 0.5;
+                        }
+                    }
 
                     // Flowing audio wave across the headphone
-                    const wave = Math.sin(elapsed * 2.6 - c.wavePos);
+                    const wave = Math.sin(t26 - cellWavePos[i]);
                     const waveBoost = wave > 0.45 ? (wave - 0.45) * 0.45 : 0;
 
-                    // Pointer interaction (subtle repel + brighten)
+                    // Pointer interaction (subtle repel + brighten) with fast AABB + squared-distance culling
+                    const cxCell = cellX[i];
+                    const cyCell = cellY[i];
                     let offsetX = 0;
                     let offsetY = 0;
                     let pointerBoost = 0;
-                    if (pointer.active) {
-                        const dx = c.x - pointer.x;
-                        const dy = c.y - pointer.y;
-                        const dist = Math.hypot(dx, dy);
-                        const radius = 140;
-                        if (dist < radius && dist > 0.1) {
-                            const force = (1 - dist / radius) * (1 - dist / radius);
-                            offsetX = (dx / dist) * force * 14;
-                            offsetY = (dy / dist) * force * 14;
-                            pointerBoost = force * 0.25;
+                    if (ptrActive) {
+                        const dx = cxCell - ptrX;
+                        if (dx > -POINTER_RADIUS && dx < POINTER_RADIUS) {
+                            const dy = cyCell - ptrY;
+                            if (dy > -POINTER_RADIUS && dy < POINTER_RADIUS) {
+                                const distSq = dx * dx + dy * dy;
+                                if (distSq < POINTER_RADIUS_SQ && distSq > 0.01) {
+                                    const dist = Math.sqrt(distSq);
+                                    const tForce = 1 - dist * INV_POINTER_RADIUS;
+                                    const force = tForce * tForce;
+                                    const repel = (force * 14) / dist;
+                                    offsetX = dx * repel;
+                                    offsetY = dy * repel;
+                                    pointerBoost = force * 0.25;
+                                }
+                            }
                         }
                     }
 
                     // Shift color smoothly between navy (#000B6E) and vivid blue (#0028E0) on wave peaks
-                    const blueMix = Math.min(1, (c.isNavy ? 0.15 : 0.75) + waveBoost * 1.2 + pointerBoost);
-                    const g = Math.round(11 + (38 - 11) * blueMix);
-                    const b = Math.round(110 + (224 - 110) * blueMix);
+                    let blueMix = cellBaseBlueMix[i] + waveBoost * 1.2 + pointerBoost;
+                    if (blueMix > 1) blueMix = 1;
+                    const colorIdx = (blueMix * COLOR_LUT_STEPS + 0.5) | 0;
 
-                    const shimmer = 0.85 + 0.15 * Math.sin(elapsed * 2.0 + c.phase);
-                    const alpha = Math.min(0.62, (c.baseAlpha * shimmer + waveBoost * 0.22 + pointerBoost * 0.2) * introT);
+                    const shimmer = 0.85 + 0.15 * Math.sin(t20 + cellPhase[i]);
+                    let alpha = (cellBaseAlpha[i] * shimmer + waveBoost * 0.22 + pointerBoost * 0.2) * introT;
+                    if (alpha > 0.62) alpha = 0.62;
 
-                    const drawSize = c.size * introScale;
-                    const pad = (c.size - drawSize) * 0.5;
-
-                    ctx.fillStyle = `rgba(0, ${g}, ${b}, ${alpha.toFixed(3)})`;
-                    ctx.fillRect(c.x + offsetX + pad, c.y + offsetY + pad, drawSize, drawSize);
+                    if (colorIdx !== lastColorIdx) {
+                        ctx.fillStyle = COLOR_LUT[colorIdx];
+                        lastColorIdx = colorIdx;
+                    }
+                    ctx.globalAlpha = alpha;
+                    ctx.fillRect(cxCell + offsetX + pad, cyCell + offsetY + pad, drawSize, drawSize);
                 }
 
                 ctx.restore();
                 animId = requestAnimationFrame(render);
+            };
+
+            const start = () => {
+                if (!isRunning) {
+                    isRunning = true;
+                    animId = requestAnimationFrame(render);
+                }
+            };
+
+            const stop = () => {
+                if (isRunning) {
+                    isRunning = false;
+                    cancelAnimationFrame(animId);
+                }
+            };
+
+            const onVisibilityChange = () => {
+                if (document.hidden) {
+                    stop();
+                } else {
+                    start();
+                }
             };
 
             const onPointerMove = (e: PointerEvent) => {
@@ -222,29 +330,42 @@
             };
 
             const onScroll = () => {
-                const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
                 scrollRatio = window.scrollY / maxScroll;
             };
 
+            let resizeTimer: number | undefined;
+            const onResize = () => {
+                window.clearTimeout(resizeTimer);
+                resizeTimer = window.setTimeout(buildGrid, 150);
+            };
+
             buildGrid();
-            onScroll();
-            animId = requestAnimationFrame(render);
 
             window.addEventListener("pointermove", onPointerMove, { passive: true });
             window.addEventListener("pointerleave", onPointerLeave, { passive: true });
             window.addEventListener("scroll", onScroll, { passive: true });
+            window.addEventListener("resize", onResize, { passive: true });
+            document.addEventListener("visibilitychange", onVisibilityChange);
 
-            let resizeTimer: number | undefined;
-            window.addEventListener("resize", () => {
-                window.clearTimeout(resizeTimer);
-                resizeTimer = window.setTimeout(buildGrid, 150);
-            });
+            let ro: ResizeObserver | null = null;
+            if (typeof ResizeObserver !== "undefined") {
+                ro = new ResizeObserver(updateMaxScroll);
+                ro.observe(document.documentElement);
+            }
+
+            if (!document.hidden) {
+                start();
+            }
 
             window.addEventListener("beforeunload", () => {
-                cancelAnimationFrame(animId);
+                stop();
+                window.clearTimeout(resizeTimer);
                 window.removeEventListener("pointermove", onPointerMove);
                 window.removeEventListener("pointerleave", onPointerLeave);
                 window.removeEventListener("scroll", onScroll);
+                window.removeEventListener("resize", onResize);
+                document.removeEventListener("visibilitychange", onVisibilityChange);
+                ro?.disconnect();
             });
         }
     }
