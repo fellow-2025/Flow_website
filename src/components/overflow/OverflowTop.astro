@@ -38,13 +38,13 @@ const gCalendarLink = google(calendarEvent);
 
     <div class="hero-stage font-shan w-11/12 md:w-4/5 lg:w-3/4 max-w-5xl py-4">
         <h1 class="overflow-title font-shan" aria-label="OVER!FLOW">
-            <span class="letter letter-o">O</span>
+            <span class="letter">O</span>
             <span class="letter">V</span>
             <span class="letter">E</span>
             <span class="letter">R</span>
             <span class="letter bang">!</span>
             <span class="letter gap-top">F</span>
-            <span class="low-row"><span class="letter">L</span><span class="ow">OW</span></span>
+            <span class="low-row"><span class="letter-l">L<span class="ow">OW</span></span></span>
         </h1>
 
         <div class="info">
@@ -111,6 +111,7 @@ const gCalendarLink = google(calendarEvent);
         align-items: flex-start;
         flex-shrink: 0;
         margin-left: clamp(1rem, 4vw, 3.5rem);
+        padding-right: 2.2em;
         font-size: clamp(2.4rem, min(6.8vw, 10vh), 5rem);
         font-weight: 700;
         line-height: 0.96;
@@ -120,13 +121,9 @@ const gCalendarLink = google(calendarEvent);
     }
 
     .overflow-title .letter {
-        display: inline-block;
+        display: inline-flex;
+        justify-content: center;
         width: 0.82em;
-        text-align: center;
-    }
-
-    .overflow-title .letter-o {
-        transform: translateX(-0.04em);
     }
 
     .overflow-title .bang {
@@ -140,12 +137,22 @@ const gCalendarLink = google(calendarEvent);
 
     .overflow-title .low-row {
         display: inline-flex;
-        align-items: baseline;
-        white-space: nowrap;
+        justify-content: center;
+        width: 0.82em;
+    }
+
+    .overflow-title .letter-l {
+        position: relative;
+        display: inline-block;
     }
 
     .overflow-title .ow {
-        letter-spacing: 0.04em;
+        position: absolute;
+        left: 100%;
+        top: 0;
+        padding-left: 0.18em;
+        letter-spacing: 0.18em;
+        white-space: nowrap;
     }
 
     .info {
