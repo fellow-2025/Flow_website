@@ -1,101 +1,60 @@
 ---
-import MinimumLayout from '../layouts/MinimumLayout.astro';
+import Layout from '../layouts/Layout.astro';
 ---
 
-<MinimumLayout
+<Layout
   title="Flow vol.10 Sticker Form"
   desc="Flow vol.10 sticker distribution form (closed)"
   favicon="/favicon.ico"
 >
-  <div class="container">
-    <div id="closed-message">
-      <h2>Flow vol.10 ステッカー配布フォーム</h2>
-      <p class="status">受付終了</p>
-      <p class="description">
-        受付は終了しました。<br />
-        たくさんのご応募・ご来場ありがとうございました。
-      </p>
-      <a class="back-link" href="/events/vol10">Flow vol.10 イベントページへ戻る</a>
+  <main class="font-nijimi text-white min-h-screen flex justify-center items-center px-6 py-16">
+    <div class="w-full max-w-xl flex flex-col items-center gap-10">
+      <h1 class="m-0 flex justify-center w-full">
+        <a href="/" class="logo-link flex justify-center w-full">
+          <img class="w-2/3 max-w-xs" src="/images/Flow_Logo_Large.webp" alt="FLOWのロゴ" />
+        </a>
+      </h1>
+
+      <section class="closed-card w-full text-center">
+        <p class="font-shan text-sm tracking-widest text-stone-400 mb-2">
+          STICKER FORM / CLOSED
+        </p>
+        <h2 class="text-xl sm:text-2xl mb-6">
+          Flow vol.10 ステッカー配布フォーム
+        </h2>
+        <p class="text-stone-300 leading-relaxed text-sm sm:text-base">
+          受付は終了しました。<br />
+          たくさんのご応募・ご来場ありがとうございました。
+        </p>
+      </section>
+
+      <nav class="flex flex-col sm:flex-row items-center gap-6 font-shan text-sm sm:text-base">
+        <a href="/events/vol10" class="nav-link">FLOW vol.10 -- &gt;</a>
+        <a href="/" class="nav-link">BACK TO TOP -- &gt;</a>
+      </nav>
     </div>
-  </div>
-</MinimumLayout>
+  </main>
+</Layout>
 
 <style>
-  :global(html, body) {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
+  .logo-link {
+    border: none;
+    padding: 0;
   }
 
-  :global(body) {
-    font-family: 'Avenir Next', 'Gill Sans', 'Trebuchet MS', sans-serif;
-    background: linear-gradient(160deg, var(--pink-200), #fff6f2 60%, var(--pink-100));
-    background-attachment: fixed;
-    background-size: 100% 100%;
-    color: var(--ink-900);
-    display: flex;
-    justify-content: center;
-    align-items: center;
+  .closed-card {
+    padding: 0.5rem 0;
   }
 
-  :global(:root) {
-    --pink-100: #fff1f5;
-    --pink-200: #ffdce8;
-    --pink-300: #ffc4d9;
-    --ink-900: #2b2b2f;
-    --orange-500: #f08a2c;
-    --orange-600: #e0701f;
+  .nav-link {
+    padding: 5px 8px;
+    transition: border-color 200ms ease, color 200ms ease;
+    border-bottom: 1px dashed #999;
+    color: #e7e5e4;
   }
 
-  body {
-    padding: 30px 0;
-  }
-
-  .container {
-    background: #fff9fb;
-    padding: clamp(1.5rem, 5vw, 2.5rem);
-    border-radius: 1.2rem;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-    width: min(95vw, 640px);
-    border: 1px solid var(--pink-300);
-    text-align: center;
-  }
-
-  h2 {
-    margin-top: 0;
-    font-size: clamp(1.2rem, 5vw, 1.8rem);
-  }
-
-  .status {
-    display: inline-block;
-    margin: 0.75rem 0 1.25rem;
-    padding: 0.35rem 1.2rem;
-    border-radius: 9999px;
-    background: var(--pink-200);
-    color: var(--ink-900);
-    font-weight: bold;
-    font-size: clamp(0.9rem, 2.5vw, 1.05rem);
-  }
-
-  .description {
-    font-size: clamp(0.9rem, 2.5vw, 1.05rem);
-    color: #5c4a55;
-    line-height: 1.8;
-    margin-bottom: clamp(1.5rem, 4vw, 2rem);
-  }
-
-  .back-link {
-    display: inline-block;
-    padding: 0.85rem 1.6rem;
-    background-color: var(--orange-500);
+  .nav-link:hover {
+    border-color: #ffffff;
     color: #ffffff;
-    border-radius: 0.6rem;
-    font-weight: bold;
-    text-decoration: none;
-    transition: background 0.2s;
-  }
-
-  .back-link:hover {
-    background-color: var(--orange-600);
   }
 </style>
