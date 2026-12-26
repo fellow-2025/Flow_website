@@ -117,3 +117,6 @@ $RECYCLE.BIN/
 Utility*.bat
 
 .netlify/
+.wrangler/
+.env.*
+public/**/*.bat
