@@ -85,7 +85,11 @@
             // Pass 1: Render smooth iridescent liquid field into a padded half-res FBO
             // Margin PAD = 0.08 keeps disp + prism lookups inside [0, 1] without edge clamping artifacts.
             const liquidFsSource = `
+                #ifdef GL_FRAGMENT_PRECISION_HIGH
+                precision highp float;
+                #else
                 precision mediump float;
+                #endif
                 varying vec2 v_uv;
                 uniform float u_aspect;
                 uniform float u_time;
@@ -93,7 +97,9 @@
                 uniform float u_scroll;
 
                 float hash(vec2 p) {
-                    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                    p = fract(p * vec2(123.34, 456.21));
+                    p += dot(p, p + 45.32);
+                    return fract(p.x * p.y);
                 }
 
                 float noise(vec2 p) {
@@ -178,7 +184,11 @@
 
             // Pass 2: Stained-glass Voronoi refraction, chromatic prism lookup from FBO, seams & glint
             const compositeFsSource = `
+                #ifdef GL_FRAGMENT_PRECISION_HIGH
+                precision highp float;
+                #else
                 precision mediump float;
+                #endif
                 varying vec2 v_uv;
                 uniform sampler2D u_liquidTex;
                 uniform float u_aspect;
@@ -187,12 +197,15 @@
                 uniform float u_scroll;
 
                 float hash(vec2 p) {
-                    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+                    p = fract(p * vec2(123.34, 456.21));
+                    p += dot(p, p + 45.32);
+                    return fract(p.x * p.y);
                 }
 
                 vec2 hash2(vec2 p) {
-                    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-                    return fract(sin(p) * 43758.5453);
+                    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+                    p3 += dot(p3, p3.yzx + 33.33);
+                    return fract((p3.xx + p3.yz) * p3.zy);
                 }
 
                 float noise(vec2 p) {
@@ -376,7 +389,7 @@
 
                     // Delicate inner glass light reflection per facet
                     vec2 lightDir = normalize(vec2(0.62, 0.78) + (u_mouse - 0.5) * 0.6);
-                    float glint = pow(max(0.0, dot(normalize(combinedTilt + 0.001), lightDir)), 3.5);
+                    float glint = pow(max(0.0001, dot(normalize(combinedTilt + 0.001), lightDir)), 3.5);
                     col += vec3(1.0, 0.99, 1.0) * glint * (0.04 + glassStrength * 0.14);
 
                     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -389,6 +402,7 @@
                 gl.shaderSource(shader, src);
                 gl.compileShader(shader);
                 if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    console.error("V10 shader compile error:", gl.getShaderInfoLog(shader));
                     gl.deleteShader(shader);
                     return null;
                 }
@@ -400,8 +414,10 @@
                 if (!prog) return null;
                 gl.attachShader(prog, vs);
                 gl.attachShader(prog, fs);
+                gl.bindAttribLocation(prog, 0, "a_pos");
                 gl.linkProgram(prog);
                 if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+                    console.error("V10 program link error:", gl.getProgramInfoLog(prog));
                     gl.deleteProgram(prog);
                     return null;
                 }
@@ -422,14 +438,8 @@
                     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
                     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
 
-                    const aPosLiquid = gl.getAttribLocation(liquidProg, "a_pos");
-                    const aPosComposite = gl.getAttribLocation(compositeProg, "a_pos");
-                    gl.enableVertexAttribArray(aPosLiquid);
-                    gl.vertexAttribPointer(aPosLiquid, 2, gl.FLOAT, false, 0, 0);
-                    if (aPosComposite !== aPosLiquid && aPosComposite >= 0) {
-                        gl.enableVertexAttribArray(aPosComposite);
-                        gl.vertexAttribPointer(aPosComposite, 2, gl.FLOAT, false, 0, 0);
-                    }
+                    gl.enableVertexAttribArray(0);
+                    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
                     const uLiquidAspect = gl.getUniformLocation(liquidProg, "u_aspect");
                     const uLiquidTime = gl.getUniformLocation(liquidProg, "u_time");
@@ -460,6 +470,7 @@
                     let fboW = 1;
                     let fboH = 1;
                     let aspect = 1;
+                    let fboComplete = false;
 
                     resizeGL = () => {
                         const scale = Math.min(window.devicePixelRatio || 1, 1.35) * 0.7;
@@ -473,18 +484,28 @@
                         fboW = Math.max(1, Math.floor(mainW * 0.5));
                         fboH = Math.max(1, Math.floor(mainH * 0.5));
 
+                        gl.activeTexture(gl.TEXTURE0);
                         gl.bindTexture(gl.TEXTURE_2D, liquidTex);
                         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fboW, fboH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
                         gl.bindFramebuffer(gl.FRAMEBUFFER, liquidFbo);
                         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, liquidTex, 0);
+                        fboComplete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+                        if (!fboComplete) {
+                            console.error("V10 FBO incomplete:", gl.checkFramebufferStatus(gl.FRAMEBUFFER));
+                        }
+                        gl.bindTexture(gl.TEXTURE_2D, null);
                         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
                     };
 
                     resizeGL();
 
                     renderGLFrame = (tSec: number) => {
-                        // Pass 1: Half-res liquid into FBO
+                        if (!fboComplete) return;
+
+                        // Pass 1: Half-res liquid into FBO (unbind texture first to avoid feedback loop on mobile WebGL)
+                        gl.activeTexture(gl.TEXTURE0);
+                        gl.bindTexture(gl.TEXTURE_2D, null);
                         gl.bindFramebuffer(gl.FRAMEBUFFER, liquidFbo);
                         gl.viewport(0, 0, fboW, fboH);
                         gl.useProgram(liquidProg);
@@ -496,6 +517,8 @@
 
                         // Pass 2: Full-res stained-glass composite to screen
                         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                        gl.activeTexture(gl.TEXTURE0);
+                        gl.bindTexture(gl.TEXTURE_2D, liquidTex);
                         gl.viewport(0, 0, mainW, mainH);
                         gl.useProgram(compositeProg);
                         gl.uniform1f(uCompAspect, aspect);
